@@ -119,7 +119,6 @@ def card_facts(card, group, score) -> dict:
     return {"hash": main["url_hash"],
             "title": str(card.get("headline") or main["title"]),
             "what": str(card.get("what") or main["summary"][:300]).strip(),
-            "why": str(card.get("why") or "").strip(),
             "url": main["url"], "source": main["source_id"],
             "also": sorted({i["source_id"] for i in group}
                            - {main["source_id"]})[:2],
@@ -135,7 +134,10 @@ def card_facts(card, group, score) -> dict:
 
 
 def card_text(facts, trim=0, when=False) -> str:
-    """Одна новость: заголовок, суть, зачем это знать и ссылка.
+    """Одна новость: заголовок, суть и ссылка.
+
+    Строки «💡 почему это важно» больше нет: модель писала её общими словами,
+    на сайте её не было вовсе, а в Telegram она удлиняла каждую карточку.
 
     when — дописывать ли время новости. На экране раздела оно к месту (видно,
     насколько свежее), в сплошной ленте только удлиняет строку.
@@ -152,11 +154,9 @@ def card_text(facts, trim=0, when=False) -> str:
     if facts["what"]:
         lines.append(esc(facts["what"]))
     if facts.get("caveat"):
-        # оговорка идёт ВЫШЕ «зачем это знать» и не срезается вместе с ним:
-        # если места хватило на суть новости, хватит и на «это препринт»
+        # оговорка не срезается: если места хватило на суть новости, хватит
+        # и на «это препринт»
         lines.append("⚠️ " + esc(facts["caveat"]))
-    if facts["why"] and trim == 0:
-        lines.append("💡 " + esc(facts["why"]))
     # сюжет — первое, что срезается при нехватке места: без него новость
     # читается, просто читатель не вспомнит, с чего всё началось
     if facts.get("earlier") and trim == 0:
@@ -208,7 +208,8 @@ def cont_header(info) -> list:
 
 
 def render_blocks(blocks, info, trim=0, head="full"):
-    """trim: 0 — полный вид, 1 — без «почему», 2 — только заголовки со ссылками.
+    """trim: 0 — полный вид, 1 — без «Ранее по теме», 2 — только заголовки со
+    ссылками.
 
     head: 'full' — полная шапка, 'cont' — пометка продолжения, None — без шапки.
     Названия разделов показываем, когда их в выпуске больше одного: в выпуске
@@ -347,9 +348,6 @@ def breaking_card(card, group, score, gain=""):
     note = factcheck.caveat_of(group)
     if note:
         lines.append("⚠️ " + esc(note))
-    why = str(card.get("why") or "").strip()
-    if why:
-        lines.append("💡 " + esc(why))
     confirm = " · подтверждают: " + esc(", ".join(others)) if others else ""
     lines.append('🔗 <a href="%s">%s</a>%s'
                  % (esc(main["url"]), esc(main["source_id"]), confirm))

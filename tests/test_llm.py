@@ -25,6 +25,12 @@ class TestLoads(unittest.TestCase):
         self.assertEqual(llm._loads('Вот ответ: {"items": []} — готово'),
                          {"items": []})
 
+    def test_card_prompt_asks_for_two_fields(self):
+        """Строку «почему это важно» модель больше не пишет: выход дешевле."""
+        self.assertNotIn('"why"', llm.SUM_SYSTEM)
+        self.assertIn('"headline"', llm.SUM_SYSTEM)
+        self.assertIn('"what"', llm.SUM_SYSTEM)
+
     def test_unescaped_quotes_inside_value(self):
         """Ровно тот случай, что ронял раздел «кино»: Expecting ',' delimiter."""
         raw = ('{"items": [{"id": 0, "headline": "Фильм "Дюна 3" получил дату", '

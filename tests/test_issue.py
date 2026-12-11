@@ -45,8 +45,17 @@ def issue(*sizes, note="", text="кратко"):
 class TestSnapshot(unittest.TestCase):
     def test_keeps_everything_a_screen_needs(self):
         card = issue(2)["sections"][0]["cards"][0]
-        for field in ("hash", "title", "what", "why", "url", "source", "score"):
+        for field in ("hash", "title", "what", "url", "source", "score"):
             self.assertTrue(card[field], field)
+
+    def test_no_why_line(self):
+        """«💡 почему это важно» больше нет — даже если модель его написала
+        (карточки из кэша, сделанные до правки)."""
+        snapshot = issue(2)
+        self.assertNotIn("why", snapshot["sections"][0]["cards"][0])
+        text = issueview.screen(snapshot, 1, issueview.SEC, "ai")[0]
+        self.assertNotIn("💡", text)
+        self.assertNotIn("потому что", text)
 
     def test_survives_json(self):
         import json

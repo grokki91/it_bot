@@ -50,7 +50,7 @@ def main(count=5):
         for route, name in (("free", "бесплатная"), ("paid", "DeepSeek")):
             card = answers[route].get(idx) or {}
             print("--- %s" % name)
-            for field in ("headline", "what", "why"):
+            for field in ("headline", "what"):
                 print("  %-8s %s" % (field, card.get(field, "—")))
 
 

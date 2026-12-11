@@ -144,6 +144,7 @@ class TestCheck(BreakingCase):
         self.assertIn("⚡", self.sent[0][1])
         self.assertIn("Срочный заголовок", self.sent[0][1])
         self.assertIn("подтверждают", self.sent[0][1])
+        self.assertNotIn("💡", self.sent[0][1])
 
     def test_marks_as_sent_so_digest_will_not_repeat(self):
         self.fill(["openai", "theverge", "techcrunch"], tiers={"openai": 1})

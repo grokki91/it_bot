@@ -722,8 +722,7 @@ def card_of(written, main) -> dict:
     """
     written = written if isinstance(written, dict) else {}
     return {"headline": written.get("headline") or main["title"],
-            "what": written.get("what") or main["summary"][:300],
-            "why": written.get("why") or ""}
+            "what": written.get("what") or main["summary"][:300]}
 
 
 def localize(conn, blocks) -> float:
