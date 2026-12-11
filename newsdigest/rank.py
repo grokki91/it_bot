@@ -100,7 +100,7 @@ def prescore(group) -> float:
 
 
 def select(ranking, shortlist, limit=None, min_score=None, min_items=None,
-           per_source=None, per_category=None):
+           per_source=None, per_category=None, relax=True):
     """Отбор новостей в выпуск (или в один раздел выпуска).
 
     Проход 1 — с лимитами на источник и категорию (диверсификация).
@@ -108,6 +108,10 @@ def select(ranking, shortlist, limit=None, min_score=None, min_items=None,
     Проход 3 — если всё ещё мало, порог важности опускается на 1.5.
     Так выпуск не оказывается пустым из-за жёстких настроек, но в обычный день
     диверсификация работает.
+
+    relax=False — без третьего прохода. Разделу планового выпуска добивка ниже
+    порога не нужна: по калибровке модели 4-5 баллов — это инкремент, отчёт и
+    мнение, и тихий раздел лучше пропустить, чем заполнить ими (`pipeline.pick`).
 
     Без аргументов работает по CFG — это обычный выпуск. Раздел передаёт свои
     лимиты: ему нужно ровно N новостей и, как правило, из разных источников.
@@ -157,7 +161,7 @@ def select(ranking, shortlist, limit=None, min_score=None, min_items=None,
     sweep(min_score, True)
     if len(picked) < min_items:
         sweep(min_score, False)
-    if len(picked) < min_items:
+    if relax and len(picked) < min_items:
         sweep(min_score - 1.5, False)
     return picked
 

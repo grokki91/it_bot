@@ -445,6 +445,53 @@ class TestMorningDigest(DigestCase):
         self.assertEqual(stats["selected"], len(self.TITLES["ai"]))
 
 
+class TestNoFiller(DigestCase):
+    """Тихий раздел планового выпуска молчит, а не добирается слабыми новостями.
+
+    Раньше квоту раздела добирали, опуская порог важности на 1.5 — до
+    «инкремента, отчёта, мнения» по калибровке модели.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.weak = set()          # заголовки, которым модель ставит 4.5
+
+        def rank(clusters, persona):
+            return ([{"id": i, "category": "labs",
+                      "score": 4.5 if group[0]["title"] in self.weak
+                      else 9.0 - i * 0.1}
+                     for i, group in enumerate(clusters)], {"in": 10, "out": 5})
+        pipeline.rank_clusters = rank
+
+    def test_weak_section_is_skipped_and_named(self):
+        for topic in self.PLAN:
+            self.fill(topic)
+        self.weak.update(self.TITLES["crypto"])
+        pipeline.build_and_send(chat_id=self.CHAT)
+        self.assertEqual({row["section"] for row in self.sent_rows()},
+                         {"ai", "cybersec"})
+        self.assertIn("без новостей: %s" % title("crypto"),
+                      self.screen(issueview.SECS)[0])
+
+    def test_quiet_day_still_gets_an_issue(self):
+        """Тихий весь выпуск собирается по-старому: иначе он ушёл бы в часовые
+        повторы, и каждый — с новым платным ранжированием."""
+        for topic in self.PLAN:
+            self.fill(topic)
+            self.weak.update(self.TITLES[topic])
+        stats = pipeline.build_and_send(chat_id=self.CHAT)
+        self.assertEqual(stats["sections"], 3)
+        self.assertTrue(all(row["score"] < CFG["min_score"]
+                            for row in self.sent_rows()))
+
+    def test_section_on_demand_is_still_filled(self):
+        """Один раздел по запросу: читатель сам сказал, сколько ему нужно."""
+        self.fill("crypto")
+        self.weak.update(self.TITLES["crypto"])
+        stats = pipeline.build_section("crypto", 3, chat_id=self.CHAT)
+        self.assertEqual(stats["selected"], 3)
+
+
 class TestSectionOnDemand(DigestCase):
     def test_top_of_one_section(self):
         self.fill("crypto")
