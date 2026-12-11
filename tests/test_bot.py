@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("ND_HOME", tempfile.mkdtemp(prefix="ndtest-"))
 
 from newsdigest import bot, config, prefsview, sections  # noqa: E402
-from newsdigest import storage, subscribers, translate  # noqa: E402
+from newsdigest import storage, subscribers, telegram, translate  # noqa: E402
 from newsdigest.config import CFG  # noqa: E402
 
 logging.getLogger("nd").addHandler(logging.NullHandler())
@@ -81,9 +81,9 @@ class BotCase(unittest.TestCase):
         finally:
             conn.close()
 
-    def message(self, text, chat_id=None):
+    def message(self, text, chat_id=None, kind="private"):
         bot.handle_update({"update_id": 1, "message": {
-            "chat": {"id": chat_id or self.OWNER, "type": "private"},
+            "chat": {"id": chat_id or self.OWNER, "type": kind},
             "from": {"username": "tester"},
             "text": text}}, worker=None)
 
@@ -219,9 +219,17 @@ class TestTelegramIsSendOnly(BotCase):
         self.message("привет")
         self.assertEqual(self.sent, [])
 
-    def test_non_command_ignored(self):
+    def test_plain_text_in_private_gets_the_schedule(self):
+        """На «привет» без ответа человек решит, что бот умер."""
         self.message("просто текст")
+        self.assertIn("только присылаю выпуски", self.sent.texts())
+
+    def test_plain_text_in_a_group_is_ignored(self):
+        """В группе пишут друг другу, а не боту: отвечаем только на команды."""
+        self.message("просто текст", kind="group")
         self.assertEqual(self.sent, [])
+        self.message("/status", kind="group")
+        self.assertEqual(len(self.sent), 1)
 
     def test_old_reaction_buttons_point_to_the_site(self):
         """👍/👎/🔖 из Telegram убраны, но старые выпуски лежат в чате с ними.
@@ -236,6 +244,91 @@ class TestTelegramIsSendOnly(BotCase):
             "message": {"message_id": 1, "chat": {"id": self.OWNER}}}})
         self.assertEqual(answers, [bot.MOVED])
         self.assertIn("сайт", answers[0])
+
+
+class TestComeBack(BotCase):
+    """Подписчик, заблокировавший бота, встаёт на паузу и возвращается сам."""
+
+    MEMBER = "888"
+
+    def setUp(self):
+        super().setUp()
+        conn = storage.db()
+        try:
+            conn.execute("DELETE FROM alerts")
+            conn.commit()
+            subscribers.add(conn, self.MEMBER, role="member", title="друг")
+        finally:
+            conn.close()
+        self.told = []
+        self.addCleanup(setattr, telegram, "tg_send", telegram.tg_send)
+        telegram.tg_send = lambda chat, text, keyboard=None, silent=None: \
+            self.told.append((str(chat), text))
+
+    def lose(self, chat_id=None):
+        conn = storage.db()
+        try:
+            return subscribers.lost(conn, chat_id or self.MEMBER,
+                                    "заблокировал бота")
+        finally:
+            conn.close()
+
+    def test_lost_member_is_paused_and_the_owner_is_told_once(self):
+        self.assertTrue(self.lose())
+        self.assertFalse(self.lose())                 # второй раз — молча
+        self.assertTrue(self.sub(self.MEMBER)["paused"])
+        self.assertEqual([chat for chat, _text in self.told], [self.OWNER])
+        self.assertIn("друг", self.told[0][1])
+        self.assertIn("заблокировал бота", self.told[0][1])
+
+    def test_owner_is_never_paused(self):
+        self.assertFalse(self.lose(self.OWNER))
+        self.assertFalse(self.sub()["paused"])
+        self.assertEqual(self.told, [])
+
+    def test_start_after_unblock_resumes(self):
+        """После разблокировки Telegram сам присылает /start."""
+        self.lose()
+        self.message("/start", chat_id=self.MEMBER)
+        self.assertFalse(self.sub(self.MEMBER)["paused"])
+        self.assertIn("С возвращением", self.sent.texts())
+        self.assertNotIn("на паузе", self.sent.texts())
+
+    def test_bot_added_back_to_the_group_resumes(self):
+        self.lose()
+        bot.handle_update({"update_id": 7, "message": {
+            "chat": {"id": self.MEMBER, "type": "group", "title": "друзья"},
+            "new_chat_members": [{"id": 1, "is_bot": True}]}})
+        self.assertFalse(self.sub(self.MEMBER)["paused"])
+
+    def test_pause_set_by_hand_stays(self):
+        conn = storage.db()
+        try:
+            subscribers.set_field(conn, self.MEMBER, "paused", 1)
+        finally:
+            conn.close()
+        self.message("привет", chat_id=self.MEMBER)
+        self.assertTrue(self.sub(self.MEMBER)["paused"])
+
+    def test_stale_alerts_do_not_come_back(self):
+        """Важное, не ушедшее до паузы, через неделю «свежим» не приходит."""
+        conn = storage.db()
+        try:
+            conn.execute("INSERT INTO alerts(chat_id, url_hash, title, at) "
+                         "VALUES (?, 'h', 'старое', '2026-01-01')",
+                         (self.MEMBER,))
+            conn.commit()
+        finally:
+            conn.close()
+        self.lose()
+        self.message("/start", chat_id=self.MEMBER)
+        conn = storage.db()
+        try:
+            self.assertIsNone(conn.execute(
+                "SELECT 1 FROM alerts WHERE chat_id=? AND sent_at=''",
+                (self.MEMBER,)).fetchone())
+        finally:
+            conn.close()
 
 
 class TestMyTopics(BotCase):

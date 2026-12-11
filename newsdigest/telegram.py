@@ -12,6 +12,39 @@ from .net import post_json
 
 TG_LIMIT = 4096
 
+#: так начинается ошибка, когда Telegram ответил отказом (4xx), а не лёг
+REJECTED = "Telegram отклонил запрос"
+
+#: чат больше не примет сообщений бота: метка в отказе Telegram -> что сказать
+#: владельцу. Повтор такой ошибки не лечит — лечит только сам человек.
+#: Порядок важен: общее «forbidden» стоит последним
+GONE = (("blocked by the user", "заблокировал бота"),
+        ("user is deactivated", "аккаунт удалён"),
+        ("kicked", "бота удалили из чата"),
+        ("not a member", "бот не состоит в чате"),
+        ("can't initiate conversation", "чат с ботом не начат"),
+        ("chat not found", "чат не найден"),
+        ("upgraded to a supergroup", "группа стала супергруппой, адрес чата сменился"),
+        ("rights", "у бота нет прав писать в чат"),
+        ("chat_write_forbidden", "у бота нет прав писать в чат"),
+        ("forbidden", "Telegram не пускает бота в чат"))
+
+
+def gone(exc) -> str:
+    """Почему чат недоступен навсегда — или пусто, если ошибка не про это.
+
+    Отличает «этот чат нам больше не ответит» (заблокировали, удалили из
+    группы) от «Telegram сейчас лежит». Второе лечится повтором, первое — нет,
+    а повтор выпуска стоит сбора лент и платного ранжирования.
+    """
+    text = str(exc or "").lower()
+    if REJECTED.lower() not in text:
+        return ""
+    for mark, reason in GONE:
+        if mark in text:
+            return reason
+    return ""
+
 
 def tg_call(method, payload, attempts=4, timeout=30):
     if not config.TG_TOKEN:
@@ -31,7 +64,7 @@ def tg_call(method, payload, attempts=4, timeout=30):
             time.sleep(wait + 0.5)
             continue
         if code and 400 <= int(code) < 500:
-            raise RuntimeError("Telegram отклонил запрос: %s" % last)
+            raise RuntimeError("%s: %s" % (REJECTED, last))
         if attempt < attempts:
             time.sleep(min(2 ** attempt, 20))
     raise RuntimeError("Telegram недоступен: %s" % last)

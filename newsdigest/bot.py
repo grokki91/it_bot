@@ -751,18 +751,25 @@ def schedule_note(sub=None) -> str:
     return "\n".join(lines)
 
 
-def answer_schedule(chat_id) -> None:
-    """Ответ на команду: расписание — и больше ничего.
+#: первая строка ответа чату, который снова на связи (`subscribers.revive`)
+WELCOME_BACK = "▶️ <b>С возвращением — рассылка возобновлена.</b>"
+
+
+def answer_schedule(chat_id, back=False) -> None:
+    """Ответ на сообщение: расписание — и больше ничего.
 
     Молча проглатывать всё нельзя: человек решит, что бот умер. Отвечать на
     каждое сообщение подряд — тоже, поэтому одному чату не чаще раза в
     полминуты. Совсем без ответа — ND_CHAT_REPLY=off.
+
+    back — чат только что вернулся из паузы (`subscribers.revive`): об этом
+    говорим первой строкой и антиспам не спрашиваем.
     """
     if str(CFG["chat_reply"]).lower() == "off":
         return
     now = time.monotonic()
     last = _ANSWERED.get(chat_id)
-    if last is not None and now - last < ANSWER_EVERY:
+    if not back and last is not None and now - last < ANSWER_EVERY:
         return
     _ANSWERED[chat_id] = now
     conn = db()
@@ -770,24 +777,39 @@ def answer_schedule(chat_id) -> None:
         sub = subscribers.get(conn, chat_id)
     finally:
         conn.close()
+    text = schedule_note(sub)
+    if back:
+        text = WELCOME_BACK + "\n" + text
     # единственная кнопка в ответе: экран «Мои темы» должен открываться и
     # тогда, когда свежего выпуска под рукой нет
-    tg_send(chat_id, schedule_note(sub), keyboard=[prefsview.entry()],
-            silent=True)
+    tg_send(chat_id, text, keyboard=[prefsview.entry()], silent=True)
 
 
 def handle_message(msg) -> None:
     """Входящее сообщение. Команд бот не выполняет — только знакомится с
-    новым чатом, а своему отвечает расписанием и на этом всё."""
+    новым чатом, а своему отвечает расписанием и на этом всё.
+
+    В личке расписанием отвечаем на любой текст: на «привет» без ответа
+    человек решит, что бот умер. В группе — только на команды: там пишут
+    друг другу, а не боту.
+
+    Чат, поставленный на паузу из-за того, что перестал принимать сообщения
+    (`subscribers.lost`), возвращается любым сообщением — после разблокировки
+    Telegram сам присылает /start, — а группа ещё и тем, что бота добавили
+    обратно (служебное сообщение без текста).
+    """
     chat = msg.get("chat") or {}
     chat_id = str(chat.get("id") or "")
     text = (msg.get("text") or msg.get("caption") or "").strip()
-    if not chat_id or not text:
+    joined = bool(msg.get("new_chat_members"))
+    if not chat_id or not (text or joined):
         return
     user = ((msg.get("from") or {}).get("username")
             or (msg.get("from") or {}).get("first_name") or "")
 
     if not is_allowed(chat_id):
+        if not text:
+            return
         log.info("Чат %s (%s) вне подписки: %r", chat_id, user, text[:60])
         try:
             greet_stranger(chat_id, chat.get("title") or chat.get("username")
@@ -797,10 +819,18 @@ def handle_message(msg) -> None:
             log.warning("Не смог ответить чату %s: %s", chat_id, exc)
         return
 
+    conn = db()
+    try:
+        back = subscribers.revive(conn, chat_id)
+    finally:
+        conn.close()
     name, _args = parse_command(text)
-    if name:
-        log.debug("Команда /%s из чата %s — в Telegram они выключены", name, chat_id)
-        answer_schedule(chat_id)
+    private = str(chat.get("type") or "private") == "private"
+    if back or name or (text and private):
+        if name:
+            log.debug("Команда /%s из чата %s — в Telegram они выключены",
+                      name, chat_id)
+        answer_schedule(chat_id, back)
 
 
 def handle_signup_callback(cb, chat_id, data) -> None:

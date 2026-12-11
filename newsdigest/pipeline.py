@@ -35,7 +35,7 @@ from .render import fit_blocks, issue_info
 from .sources import sources_for
 from .storage import (cards_known, db, log_run, meta_set, remember_cards,
                       save_issue, save_leftover)
-from .telegram import plain, tg_send
+from .telegram import gone, plain, tg_send
 
 
 def fresh_rows(conn):
@@ -362,7 +362,16 @@ def finish(reader, dry_run) -> dict:
               % stats["cost"])
         return reader.done("dry-run")
 
-    stats["sent"] = send_issue(conn, chat_id, cards, info)
+    try:
+        stats["sent"] = send_issue(conn, chat_id, cards, info)
+    except RuntimeError as exc:
+        why = gone(exc)
+        if not why:
+            raise
+        # чат больше не примет сообщений: пауза, а не повтор каждую минуту —
+        # повтор стоил бы нового сбора лент и платного ранжирования
+        subscribers.lost(conn, chat_id, why)
+        return reader.done("gone")
 
     day = local_now().strftime("%Y-%m-%d")
     for topic, block in cards:

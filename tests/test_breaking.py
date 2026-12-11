@@ -10,8 +10,8 @@ from datetime import datetime, timedelta, timezone
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("ND_HOME", tempfile.mkdtemp(prefix="ndtest-"))
 
-from newsdigest import (breaking, sections, storage, subscribers,  # noqa: E402
-                        translate)
+from newsdigest import (breaking, config, sections, storage,  # noqa: E402
+                        subscribers, telegram, translate)
 from newsdigest.config import CFG, now_iso  # noqa: E402
 from newsdigest.llm import LLMError  # noqa: E402
 from newsdigest.profiles import PROFILES  # noqa: E402
@@ -465,6 +465,49 @@ class TestGrouped(BreakingCase):
         self.assertEqual(self.ranked, [1, 1])
         self.assertEqual(self.written, ["русский"])
         self.assertEqual(self.personas, [PROFILES["ai"]["persona"]])
+
+    def refuse(self, chat_id):
+        """Этот читатель заблокировал бота; остальным отправка идёт как обычно."""
+        told = []
+        self.addCleanup(setattr, config, "TG_CHAT", config.TG_CHAT)
+        self.addCleanup(setattr, telegram, "tg_send", telegram.tg_send)
+        config.TG_CHAT = "1"
+        telegram.tg_send = lambda chat, text, keyboard=None, silent=None: \
+            told.append(str(chat))
+
+        def send(chat, text, keyboard=None, silent=None):
+            if str(chat) == chat_id:
+                raise RuntimeError("%s: 403: Forbidden: bot was blocked by "
+                                   "the user" % telegram.REJECTED)
+            self.sent.append((chat, text))
+        breaking.tg_send = send
+        return told
+
+    def test_unreachable_reader_does_not_stop_the_flash(self):
+        """Один недоступный читатель не оставляет соседей без молнии: раньше
+        исключение обрывало весь заход — и так каждые 15 минут."""
+        readers = [self.reader(c, "ai") for c in ("101", "102")]
+        told = self.refuse("101")
+        self.fill(["openai", "theverge", "techcrunch"], tiers={"openai": 1})
+        self.assertEqual(breaking.check_all(readers), 1)
+        self.assertEqual(self.chats(), ["102"])
+        conn = storage.db()
+        try:
+            self.assertEqual(subscribers.get(conn, "101")["paused"], 1)
+        finally:
+            conn.close()
+        breaking.check_all(readers)          # строки читателей ещё старые
+        self.assertEqual(told, ["1"])        # владельцу — одно сообщение
+
+    def test_unreachable_reader_does_not_stop_the_bulletins(self):
+        self.urgency(8.0)
+        readers = [self.reader(c, "ai") for c in ("101", "102")]
+        self.fill(["openai", "theverge", "techcrunch"], tiers={"openai": 1})
+        breaking.check_all(readers)          # важное — в очередь обоим
+        self.refuse("101")
+        self.assertEqual(breaking.flush_all(readers), 1)
+        self.assertEqual(self.chats(), ["102"])
+        self.assertIn("🔔", self.sent[0][1])
 
     def test_history_stays_personal_inside_group(self):
         readers = [self.reader("101", "ai"), self.reader("102", "ai")]

@@ -13,10 +13,11 @@ CFG задаёт значения по умолчанию, а в строке п
 from __future__ import annotations
 
 import contextlib
+import html
 import threading
 from datetime import datetime, timedelta, timezone
 
-from . import config
+from . import config, telegram
 from .config import CFG, local_now, log, now_iso
 
 #: настройки, которые подписчик может держать своими
@@ -113,6 +114,70 @@ def set_field(conn, chat_id, field, value):
     conn.execute("UPDATE subscribers SET %s=? WHERE chat_id=?" % field,
                  (value, str(chat_id)))
     conn.commit()
+
+
+#: метка в meta: пауза поставлена потому, что чат перестал принимать сообщения
+GONE_KEY = "gone:%s"
+
+
+def lost(conn, chat_id, why="") -> bool:
+    """Чат больше не принимает сообщений: бота заблокировали, удалили из группы.
+
+    Повторять отправку незачем — каждый повтор выпуска стоит сбора лент и
+    платного ранжирования, а ответ Telegram не изменится. Подписчик встаёт на
+    паузу, владелец узнаёт об этом одним сообщением, а вернётся подписчик сам,
+    когда снова напишет боту (`revive`). Владельца на паузу не ставим: кроме
+    него, снять её некому, а выпуск и так повторяется не чаще раза в час.
+
+    True — пауза поставлена сейчас; повторный вызов ничего не шлёт.
+    """
+    from .storage import meta_get, meta_set
+
+    chat_id = str(chat_id)
+    if chat_id == str(config.TG_CHAT or ""):
+        log.warning("Владелец не принимает сообщения бота (%s)", why or "?")
+        return False
+    known = bool(meta_get(conn, GONE_KEY % chat_id, ""))
+    set_field(conn, chat_id, "paused", 1)
+    if known:
+        return False
+    meta_set(conn, GONE_KEY % chat_id, now_iso())
+    sub = get(conn, chat_id)
+    name = (sub["title"] if sub is not None else "") or "без имени"
+    log.warning("Чат %s (%s) не принимает сообщения: %s — рассылка на паузе",
+                chat_id, name, why or "?")
+    try:
+        telegram.tg_send(config.TG_CHAT,
+                         "⏸ <b>%s</b> (<code>%s</code>): %s — рассылка ему на "
+                         "паузе.\nВернётся сам, когда снова напишет боту."
+                         % (html.escape(name, quote=False), html.escape(chat_id),
+                            html.escape(why or "Telegram не принимает сообщения",
+                                        quote=False)),
+                         silent=True)
+    except Exception as exc:  # noqa: BLE001 — пауза важнее, чем весть о ней
+        log.warning("Не смог сообщить владельцу о паузе %s: %s", chat_id, exc)
+    return True
+
+
+def revive(conn, chat_id) -> bool:
+    """Подписчик снова на связи — снимаем паузу, которую поставил `lost`.
+
+    Пауза по другой причине остаётся: её снимает тот, кто ставил.
+    """
+    from .storage import meta_get, meta_set
+
+    key = GONE_KEY % str(chat_id)
+    if not meta_get(conn, key, ""):
+        return False
+    set_field(conn, chat_id, "paused", 0)
+    meta_set(conn, key, "")
+    # важное, не ушедшее до паузы, — уже не «за последние часы»: сводка из
+    # него через неделю читалась бы как свежая
+    conn.execute("UPDATE alerts SET sent_at=? WHERE chat_id=? AND sent_at=''",
+                 (now_iso(), str(chat_id)))
+    conn.commit()
+    log.info("Чат %s снова на связи — рассылка возобновлена", chat_id)
+    return True
 
 
 def set_last_digest(conn, chat_id, mark):

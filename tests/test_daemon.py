@@ -225,6 +225,22 @@ class TestTick(unittest.TestCase):
         daemon.tick(third)
         self.assertIn("digests", third.names())
 
+    def test_failed_digest_backs_off_for_an_hour(self):
+        """Выпуск, упавший с ошибкой (None), ждёт час, как пустой.
+
+        Раньше день не закрывался и пометки не было: через минуту тот же
+        выпуск уходил на новый круг — сбор лент, платное ранжирование — и так
+        до конца слота.
+        """
+        CFG["send_at"] = "00:01"
+        daemon.build_group = lambda subs: [None for _s in subs]
+        daemon.tick(self.worker)
+        self.worker.run_all()
+
+        again = FakeWorker()
+        daemon.tick(again)
+        self.assertNotIn("digests", again.names())
+
 
 if __name__ == "__main__":
     unittest.main()
