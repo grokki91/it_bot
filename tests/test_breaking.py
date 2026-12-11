@@ -614,6 +614,8 @@ class TestLevels(BreakingCase):
             conn.close()
         self.assertIn("🔔", self.sent[0][1])
         self.assertIn("Срочный заголовок", self.sent[0][1])
+        # в выпуск эти новости уже не попадут — обещать там подробности нельзя
+        self.assertNotIn("в очередном выпуске", self.sent[0][1])
 
     def test_bulletin_waits_for_its_interval(self):
         CFG["breaking_alert_every_h"] = 4
