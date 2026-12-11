@@ -323,11 +323,32 @@ class TestComeBack(BotCase):
         self.assertIn("С возвращением", self.sent.texts())
         self.assertNotIn("на паузе", self.sent.texts())
 
-    def test_bot_added_back_to_the_group_resumes(self):
-        self.lose()
+    def joined(self, member_id):
+        """В группу добавили участника `member_id`; сам бот — 4242."""
+        self.addCleanup(setattr, config, "TG_TOKEN", config.TG_TOKEN)
+        config.TG_TOKEN = "4242:secret"
         bot.handle_update({"update_id": 7, "message": {
             "chat": {"id": self.MEMBER, "type": "group", "title": "друзья"},
-            "new_chat_members": [{"id": 1, "is_bot": True}]}})
+            "new_chat_members": [{"id": member_id, "is_bot": True}]}})
+
+    def test_bot_added_back_to_the_group_resumes(self):
+        self.lose()
+        self.joined(4242)
+        self.assertFalse(self.sub(self.MEMBER)["paused"])
+
+    def test_someone_else_joining_the_group_does_not_resume(self):
+        """Бот без прав писать остаётся в группе и видит, кто в неё вошёл.
+        Это не сигнал: иначе в каждый выпуск владельцу снова шло бы «⏸»."""
+        self.lose()
+        self.joined(5)
+        self.assertTrue(self.sub(self.MEMBER)["paused"])
+        self.assertEqual(self.sent, [])
+
+    def test_chatter_in_the_group_does_not_resume_but_a_command_does(self):
+        self.lose()
+        self.message("привет всем", chat_id=self.MEMBER, kind="group")
+        self.assertTrue(self.sub(self.MEMBER)["paused"])
+        self.message("/start@news_bot", chat_id=self.MEMBER, kind="group")
         self.assertFalse(self.sub(self.MEMBER)["paused"])
 
     def test_pause_set_by_hand_stays(self):

@@ -580,6 +580,15 @@ class TestGone(unittest.TestCase):
             self.assertEqual(telegram.gone(RuntimeError(text)), "", text)
 
 
+class TestEmptyNote(unittest.TestCase):
+    def test_many_empty_sections_are_counted_in_words(self):
+        for count, words in ((5, "5 разделов"), (21, "21 раздел"),
+                             (22, "22 раздела")):
+            self.assertEqual(
+                pipeline.empty_note({"empty": ["x"] * count, "sections": 3}),
+                "без новостей: " + words)
+
+
 class TestUnreachableChat(PipelineCase):
     """Чат, который больше не примет выпуск, ставится на паузу.
 

@@ -797,6 +797,16 @@ def answer_schedule(chat_id, back=False) -> None:
             silent=True)
 
 
+def added_me(msg) -> bool:
+    """Это служебное «в группу добавили участников», и среди них — сам бот.
+
+    Свой id бот знает из токена: тот начинается с него («123456:ABC…»).
+    """
+    me = str(config.TG_TOKEN or "").split(":", 1)[0]
+    return bool(me) and any(str((member or {}).get("id")) == me
+                            for member in msg.get("new_chat_members") or ())
+
+
 def handle_message(msg) -> None:
     """Входящее сообщение. Команд бот не выполняет — только знакомится с
     новым чатом, а своему отвечает расписанием и на этом всё.
@@ -806,9 +816,12 @@ def handle_message(msg) -> None:
     друг другу, а не боту.
 
     Чат, поставленный на паузу из-за того, что перестал принимать сообщения
-    (`subscribers.lost`), возвращается любым сообщением — после разблокировки
-    Telegram сам присылает /start, — а группа ещё и тем, что бота добавили
-    обратно (служебное сообщение без текста).
+    (`subscribers.lost`), возвращается, когда снова обращается к боту: личка —
+    любым сообщением (после разблокировки Telegram сам присылает /start),
+    группа — командой боту или тем, что бота добавили обратно. Чужой вход в
+    группу и переписка участников — не сигнал: бот без прав писать остаётся в
+    группе и видит их, и пауза снималась бы зря, а владельцу в каждый выпуск
+    снова приходило бы «⏸».
     """
     chat = msg.get("chat") or {}
     chat_id = str(chat.get("id") or "")
@@ -831,13 +844,15 @@ def handle_message(msg) -> None:
             log.warning("Не смог ответить чату %s: %s", chat_id, exc)
         return
 
-    conn = db()
-    try:
-        back = subscribers.revive(conn, chat_id)
-    finally:
-        conn.close()
     name, _args = parse_command(text)
     private = str(chat.get("type") or "private") == "private"
+    back = False
+    if private or name or added_me(msg):
+        conn = db()
+        try:
+            back = subscribers.revive(conn, chat_id)
+        finally:
+            conn.close()
     if back or name or (text and private):
         if name:
             log.debug("Команда /%s из чата %s — в Telegram они выключены",
