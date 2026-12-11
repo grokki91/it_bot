@@ -28,6 +28,13 @@ MAX_SECTIONS = 20
 #: половина выпуска, то никакого «первым делом» уже нет.
 MAX_FAVORITES = 5
 
+#: «своих ⭐ нет» — так экран «Мои темы» хранит пустой личный топ. Пустая
+#: строка в поле подписчика значит другое — «как в общем ND_FAVORITES», и
+#: снятая последней ⭐ вернулась бы оттуда, а с ней и выключенный раздел
+#: (`order` добавляет ⭐ в выпуск). Слово не похоже ни на один раздел, поэтому
+#: `favorites` разбирает его в пустой список.
+NO_TOP = "none"
+
 
 def known() -> list:
     """Все разделы: сначала подборка по умолчанию, потом остальные."""
@@ -153,6 +160,27 @@ def order(topics, sub=None) -> list:
     """
     top = [t for t in favorites(sub) if t in PROFILES]
     return top + [t for t in topics if t not in top]
+
+
+def placed(topics, topic) -> list:
+    """Список с разделом `topic` — на его месте в `known()`, а не в конце."""
+    rank = {name: at for at, name in enumerate(known())}
+    out = [name for name in topics if name != topic]
+    where = rank.get(topic, len(rank))
+    for at, name in enumerate(out):
+        if rank.get(name, len(rank)) > where:
+            return out[:at] + [topic] + out[at:]
+    return out + [topic]
+
+
+def receiving(sub=None) -> list:
+    """Что читатель получает сейчас, в обычном порядке: его список разделов и
+    ⭐ вне этого списка — `order` добавляет их в выпуск."""
+    out = for_sub(sub)
+    for topic in favorites(sub):
+        if topic in PROFILES and topic not in out:
+            out = placed(out, topic)
+    return out
 
 
 def plan(sub=None) -> list:

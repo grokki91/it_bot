@@ -160,6 +160,12 @@ def is_allowed(chat_id) -> bool:
     return str(chat_id) in allowed_chats()
 
 
+#: приглашение выбрать разделы — в приветствии нового подписчика: иначе ему
+#: приходят все разделы по умолчанию, а где их выключить, он не знает
+CHOOSE = "Разделы по умолчанию — все; лишние можно выключить кнопкой ниже."
+PICK = "🗂 Выбрать разделы"
+
+
 def greet_stranger(chat_id, title, kind) -> None:
     """Что делать с новым чатом — решает настройка signup.
 
@@ -175,7 +181,9 @@ def greet_stranger(chat_id, title, kind) -> None:
         finally:
             conn.close()
         tg_send(chat_id, "👋 Подписал вас на дайджест. Выпуски будут приходить "
-                         "сами: %s." % esc(subscribers.schedule_human()))
+                         "сами: %s.\n%s" % (esc(subscribers.schedule_human()),
+                                            CHOOSE),
+                keyboard=[[prefsview.picker(caption=PICK)]])
         log.info("Новый подписчик %s (%s) — открытая подписка", chat_id, title)
         return
 
@@ -748,6 +756,8 @@ def schedule_note(sub=None) -> str:
     lines.append("⭐ Первыми идут: %s"
                  % esc(sections.describe(top) if top
                        else "ничего не отмечено — кнопка ниже"))
+    lines.append("🗂 Разделов в выпуске: %d из %d"
+                 % (len(sections.plan(sub)), len(sections.known())))
     return "\n".join(lines)
 
 
@@ -780,9 +790,11 @@ def answer_schedule(chat_id, back=False) -> None:
     text = schedule_note(sub)
     if back:
         text = WELCOME_BACK + "\n" + text
-    # единственная кнопка в ответе: экран «Мои темы» должен открываться и
-    # тогда, когда свежего выпуска под рукой нет
-    tg_send(chat_id, text, keyboard=[prefsview.entry()], silent=True)
+    # кнопки «Мои темы» и «Разделы»: настраивать выпуск надо и тогда, когда
+    # свежего выпуска под рукой нет
+    tg_send(chat_id, text,
+            keyboard=[prefsview.entry() + [prefsview.picker(caption="🗂 Разделы")]],
+            silent=True)
 
 
 def handle_message(msg) -> None:
@@ -845,8 +857,9 @@ def handle_signup_callback(cb, chat_id, data) -> None:
             subscribers.add(conn, applicant, role="member")
             tg_answer_callback(cb.get("id"), "Пустил")
             tg_send(applicant, "✅ Владелец одобрил подписку. Выпуски будут "
-                               "приходить сами: %s."
-                    % esc(subscribers.schedule_human()))
+                               "приходить сами: %s.\n%s"
+                    % (esc(subscribers.schedule_human()), CHOOSE),
+                    keyboard=[[prefsview.picker(caption=PICK)]])
             note = "✅ <code>%s</code> подписан." % esc(applicant)
         else:
             subscribers.remove(conn, applicant)
@@ -934,29 +947,63 @@ def handle_nav_callback(cb, chat_id, message, data) -> None:
     tg_answer_callback(cb.get("id"), issueview.hint(name, keyboard))
 
 
-def handle_prefs_callback(cb, chat_id, message, data) -> None:
-    """Экран «Мои темы»: отметить раздел, снять отметку, сбросить топ.
+def set_top(conn, chat_id, topics) -> None:
+    """Свой топ разделов. Пустой — `sections.NO_TOP`, а не «как у всех»:
+    иначе снятая последней ⭐ вернулась бы из общего ND_FAVORITES."""
+    if topics:
+        settings.apply_for(conn, chat_id, False, "top", prefsview.store(topics))
+    else:
+        subscribers.set_field(conn, chat_id, "favorites", sections.NO_TOP)
 
-    Пишем через `settings.apply_for` — тем же путём, что и /set: владелец
-    правит порядок для всех, подписчик только свой, и проверки не приходится
-    повторять здесь второй раз.
+
+def switch_section(conn, chat_id, sub, topic) -> str:
+    """✅/▫️ на экране «Что присылать». Возвращает текст всплывашки.
+
+    Список хранится явным — тем, что читатель сейчас получает: выключенный
+    раздел уходит из него и из ⭐ (иначе `sections.order` вернул бы его в
+    выпуск), включённый встаёт на своё место в общем порядке.
+    """
+    mine = sections.receiving(sub)
+    if topic not in mine:
+        settings.apply_for(conn, chat_id, False, "sections",
+                           sections.store(sections.placed(mine, topic)))
+        return "✅ %s — будет приходить" % label(topic)
+    if len(mine) == 1:
+        return "Хотя бы один раздел должен остаться"
+    settings.apply_for(conn, chat_id, False, "sections",
+                       sections.store([t for t in mine if t != topic]))
+    top = sections.favorites(sub)
+    if topic in top:
+        set_top(conn, chat_id, [t for t in top if t != topic])
+    return "▫️ %s — больше не приходит" % label(topic)
+
+
+def handle_prefs_callback(cb, chat_id, message, data) -> None:
+    """Экраны «Мои темы»: порядок (⭐) и что присылать (✅/▫️).
+
+    Правка всегда личная — и у владельца: выключенный у себя раздел не должен
+    пропадать у подписчиков. Общие умолчания — ND_SECTIONS и ND_FAVORITES в
+    env. Пишем через `settings.apply_for` — тем же путём, что и /set, с теми
+    же проверками.
     """
     action, topic, ident = prefsview.parse(data)
     conn = db()
     try:
         sub = subscribers.get(conn, chat_id)
-        toast = ""
+        toast, name = "", prefsview.OPEN
         if action == prefsview.FAV and topic:
             chosen, toast = prefsview.toggle(sections.favorites(sub), topic)
             if chosen != sections.favorites(sub):
-                settings.apply_for(conn, chat_id, is_owner(chat_id), "top",
-                                   prefsview.store(chosen))
-                sub = subscribers.get(conn, chat_id)
+                set_top(conn, chat_id, chosen)
         elif action == prefsview.CLEAR and sections.favorites(sub):
-            settings.apply_for(conn, chat_id, is_owner(chat_id), "top", "сброс")
-            sub = subscribers.get(conn, chat_id)
+            set_top(conn, chat_id, [])
             toast = "Топ сброшен — обычный порядок"
-        text, keyboard = prefsview.screen(sub, ident)
+        elif action in (prefsview.LIST, prefsview.INC):
+            name = prefsview.LIST
+            if action == prefsview.INC and topic:
+                toast = switch_section(conn, chat_id, sub, topic)
+        sub = subscribers.get(conn, chat_id)
+        text, keyboard = prefsview.screen(sub, ident, name)
     except settings.Invalid as exc:
         tg_answer_callback(cb.get("id"), str(exc))
         return

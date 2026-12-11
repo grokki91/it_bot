@@ -19,6 +19,7 @@ os.environ.setdefault("ND_HOME", tempfile.mkdtemp(prefix="ndtest-"))
 from newsdigest import bot, config, prefsview, sections  # noqa: E402
 from newsdigest import storage, subscribers, telegram, translate  # noqa: E402
 from newsdigest.config import CFG  # noqa: E402
+from newsdigest.profiles import DEFAULT_SECTIONS  # noqa: E402
 
 logging.getLogger("nd").addHandler(logging.NullHandler())
 logging.getLogger("nd").propagate = False
@@ -133,6 +134,34 @@ class TestAccess(BotCase):
         self.message("/start", chat_id="999")
         self.assertTrue(bot.is_allowed("999"))
         self.assertIn("Подписал", self.sent.texts())
+
+    def keyboards(self):
+        """Подмена tg_send, которая помнит и кнопки: (чат, клавиатура)."""
+        keys = []
+        bot.tg_send = lambda chat, text, keyboard=None, silent=None: \
+            keys.append((str(chat), keyboard))
+        return keys
+
+    def test_open_signup_offers_to_pick_sections(self):
+        CFG["signup"] = "open"
+        keys = self.keyboards()
+        self.message("/start", chat_id="999")
+        mine = [k for chat, k in keys if chat == "999"][0]
+        self.assertEqual(mine[0][0]["callback_data"], "pref:list::0")
+
+    def test_approval_offers_to_pick_sections(self):
+        CFG["signup"] = "ask"
+        self.message("/start", chat_id="999")
+        keys = self.keyboards()
+        self.addCleanup(setattr, bot, "tg_answer_callback", bot.tg_answer_callback)
+        self.addCleanup(setattr, bot, "tg_edit_markup", bot.tg_edit_markup)
+        bot.tg_answer_callback = lambda *a, **kw: None
+        bot.tg_edit_markup = lambda *a, **kw: None
+        bot.handle_update({"update_id": 3, "callback_query": {
+            "id": "c", "data": "sub:ok:999",
+            "message": {"message_id": 1, "chat": {"id": self.OWNER}}}})
+        mine = [k for chat, k in keys if chat == "999"][0]
+        self.assertEqual(mine[0][0]["callback_data"], "pref:list::0")
 
     def test_owner_approves_by_button(self):
         CFG["signup"] = "ask"
@@ -339,7 +368,8 @@ class TestMyTopics(BotCase):
     def setUp(self):
         super().setUp()
         self.saved_top = CFG["favorites"]
-        CFG["favorites"] = ""
+        self.saved_sections = CFG["sections"]
+        CFG["favorites"], CFG["sections"] = "", ""
         conn = storage.db()
         try:
             subscribers.add(conn, self.MEMBER, role="member")
@@ -359,6 +389,7 @@ class TestMyTopics(BotCase):
         bot.tg_answer_callback = self._real_answer
         bot.tg_edit_text = self._real_edit
         CFG["favorites"] = self.saved_top
+        CFG["sections"] = self.saved_sections
 
     def press(self, data, chat_id=None):
         bot.handle_update({"update_id": 1, "callback_query": {
@@ -415,10 +446,81 @@ class TestMyTopics(BotCase):
         self.assertEqual(CFG["favorites"], "")
         self.assertEqual(self.top(self.OWNER), [])
 
-    def test_owner_sets_the_common_order(self):
+    def test_owner_order_is_personal(self):
+        """«Мои темы» — свои и у владельца: порядок подписчиков не меняется,
+        общий по умолчанию — ND_FAVORITES в env."""
         self.press("pref:fav:cinema:0", chat_id=self.OWNER)
-        self.assertEqual(CFG["favorites"], "cinema")
-        self.assertEqual(self.top(self.MEMBER), ["cinema"])   # общий по умолчанию
+        self.assertEqual(CFG["favorites"], "")
+        self.assertEqual(self.top(self.OWNER), ["cinema"])
+        self.assertEqual(self.top(self.MEMBER), [])
+
+    def test_unmarking_the_last_one_does_not_bring_back_the_common_top(self):
+        CFG["favorites"] = "кино"                     # общий топ из env
+        self.press("pref:fav:cinema:0")               # снял у себя
+        self.assertEqual(self.top(), [])
+        self.assertNotEqual(sections.plan(self.sub(self.MEMBER))[0], "cinema")
+
+    # ------------------------------------------------- что присылать
+    def received(self, chat_id=None):
+        return sections.plan(self.sub(chat_id or self.MEMBER))
+
+    def test_what_to_send_is_a_grid_of_every_section(self):
+        text, keyboard = self.press(prefsview.route(prefsview.LIST, "", 12))
+        self.assertIn("ЧТО ПРИСЫЛАТЬ", text)
+        self.assertIn("из %d" % len(sections.known()), text)
+        data = [b["callback_data"] for row in keyboard for b in row]
+        for topic in sections.known():
+            self.assertIn("pref:inc:%s:12" % topic, data)
+        self.assertIn("nav:12:home", data)            # возврат в выпуск
+        self.assertIn("pref:open::12", data)          # и к порядку ⭐
+        self.assertTrue(all(len(row) <= prefsview.LIST_ROW for row in keyboard))
+        for item in data:
+            self.assertLessEqual(len(item.encode()), 64)
+
+    def test_switching_a_section_off_and_back_on(self):
+        self.press("pref:inc:sports:0")
+        self.assertNotIn("sports", self.received())
+        self.assertIn("больше не приходит", self.answers[-1])
+        labels = " ".join(b["text"] for row in self.edits[-1][1] for b in row)
+        self.assertIn("▫️ ⚽", labels)
+        self.press("pref:inc:sports:0")
+        self.assertIn("будет приходить", self.answers[-1])
+        # встал на своё место, а не в хвост
+        self.assertEqual(self.received(), sections.defaults())
+
+    def test_switched_off_favorite_does_not_come_back(self):
+        """⭐ добавляет раздел в выпуск (`sections.order`), поэтому выключенный
+        раздел снимается и из своего топа, и из общего ND_FAVORITES."""
+        CFG["favorites"] = "спорт"
+        self.press("pref:inc:sports:0")
+        self.assertNotIn("sports", self.received())
+        self.assertEqual(self.top(), [])
+
+    def test_star_on_a_switched_off_section_brings_it_back_first(self):
+        self.press("pref:inc:sports:0")
+        self.press("pref:fav:sports:0")
+        self.assertEqual(self.received()[0], "sports")
+
+    def test_the_last_section_stays(self):
+        conn = storage.db()
+        try:
+            subscribers.set_field(conn, self.MEMBER, "sections", "ai")
+        finally:
+            conn.close()
+        self.press("pref:inc:ai:0")
+        self.assertEqual(self.received(), ["ai"])
+        self.assertIn("Хотя бы один", self.answers[-1])
+
+    def test_owner_sections_are_personal(self):
+        self.press("pref:inc:sports:0", chat_id=self.OWNER)
+        self.assertNotIn("sports", self.received(self.OWNER))
+        self.assertIn("sports", self.received(self.MEMBER))
+        self.assertEqual(CFG["sections"], "")
+
+    def test_favorites_screen_leads_to_what_to_send(self):
+        _text, keyboard = self.press("pref:open::0")
+        data = [b["callback_data"] for row in keyboard for b in row]
+        self.assertIn("pref:list::0", data)
 
     def test_stranger_cannot_open_it(self):
         self.press("pref:open::0", chat_id="999")
@@ -426,11 +528,14 @@ class TestMyTopics(BotCase):
         self.assertIn("личный бот", self.answers[-1])
 
     def test_schedule_answer_carries_the_button(self):
-        keys = []
-        bot.tg_send = lambda chat, text, keyboard=None, silent=None: \
-            keys.append(keyboard)
+        keys, texts = [], []
+        bot.tg_send = lambda chat, text, keyboard=None, silent=None: (
+            keys.append(keyboard), texts.append(text))
         bot.answer_schedule(self.MEMBER)
         self.assertEqual(keys[0][0][0]["callback_data"], "pref:open::0")
+        self.assertEqual(keys[0][0][1]["callback_data"], "pref:list::0")
+        self.assertIn("Разделов в выпуске: %d из %d"
+                      % (len(DEFAULT_SECTIONS), len(sections.known())), texts[0])
 
 
 class TestCommands(BotCase):

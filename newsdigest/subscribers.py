@@ -210,9 +210,13 @@ def overrides(sub) -> dict:
 
 
 def describe(sub) -> str:
+    from .sections import NO_TOP
+
     parts = []
     for field in PERSONAL:
         value = field_of(sub, field)
+        if field == "favorites" and value == NO_TOP:
+            value = "нет"               # свой топ пуст (экран «Мои темы»)
         if value != BLANK[field] and value is not None:
             parts.append("%s=%s" % (field, "вкл" if field == "silent" and value
                                     else "выкл" if field == "silent" else value))
