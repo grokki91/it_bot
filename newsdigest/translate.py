@@ -29,7 +29,7 @@ from .config import CFG, log, now_iso
 from .llm import LLMError, llm_cost, translate_texts
 
 #: поля карточки, которые видит читатель
-FIELDS = ("headline", "what", "why")
+FIELDS = ("headline", "what")
 
 CYRILLIC = re.compile(r"[а-яёА-ЯЁ]")
 #: любая буква любого алфавита (цифры и знаки не в счёт)

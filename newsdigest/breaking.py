@@ -51,7 +51,7 @@ from .rank import SentIndex, cluster, prescore, primary_of
 from .render import alert_bulletin, breaking_card
 from .storage import (cards_known, db, log_run, meta_get, meta_set,
                       remember_cards)
-from .telegram import tg_send
+from .telegram import gone, tg_send
 
 #: сколько кандидатов максимум берём от одного читателя. Общий список группы
 #: получается объединением и ограничен CFG["llm_candidates"]
@@ -261,6 +261,26 @@ def flush_alerts(conn, chat_id) -> int:
     return 1
 
 
+def guarded(conn, chat_id, send) -> int:
+    """Доставка одному читателю: его сбой не останавливает остальных.
+
+    Раньше исключение из одной отправки обрывало весь заход — молнии
+    следующим читателям и все сводки — и повторялось каждые четверть часа.
+    Чат, который больше не примет сообщений, встаёт на паузу
+    (`subscribers.lost`); прочий сбой уходит в лог, а читатель получит своё
+    в следующий заход.
+    """
+    try:
+        return send()
+    except Exception as exc:  # noqa: BLE001 — сосед не платит за чужой сбой
+        why = gone(exc)
+        if why:
+            subscribers.lost(conn, chat_id, why)
+        else:
+            log.exception("Срочное для %s не доставлено: %s", chat_id, exc)
+        return 0
+
+
 def flush_all(subs) -> int:
     """Сводки всем, кому пора. Зовётся тем же таймером, что и проверка срочного."""
     conn = db()
@@ -269,8 +289,10 @@ def flush_all(subs) -> int:
         for sub in subs:
             if sub["paused"]:
                 continue
+            chat_id = str(sub["chat_id"])
             with subscribers.overlay(sub):
-                total += flush_alerts(conn, str(sub["chat_id"]))
+                total += guarded(conn, chat_id,
+                                 lambda: flush_alerts(conn, chat_id))
         return total
     finally:
         conn.close()
@@ -525,9 +547,9 @@ def check_group(topics, readers) -> int:
                 sent = 0
                 for chat_id, sub in ready:
                     with subscribers.overlay(sub):
-                        sent += deliver(conn, chat_id, pools[chat_id], rated,
-                                        persona, {}, checked / len(ready),
-                                        seen[chat_id])
+                        sent += guarded(conn, chat_id, lambda: deliver(
+                            conn, chat_id, pools[chat_id], rated, persona, {},
+                            checked / len(ready), seen[chat_id]))
                 return sent
             fresh = rated_by_group(ranking, todo)
             remember_ratings(conn, [(keys[id(group)], fresh[id(group)])
@@ -542,8 +564,9 @@ def check_group(topics, readers) -> int:
         sent, cards = 0, {}
         for chat_id, sub in ready:
             with subscribers.overlay(sub):
-                sent += deliver(conn, chat_id, pools[chat_id], rated,
-                                persona, cards, cost, seen[chat_id])
+                sent += guarded(conn, chat_id, lambda: deliver(
+                    conn, chat_id, pools[chat_id], rated, persona, cards, cost,
+                    seen[chat_id]))
         return sent
     finally:
         conn.close()

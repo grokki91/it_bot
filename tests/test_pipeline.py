@@ -11,8 +11,8 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("ND_HOME", tempfile.mkdtemp(prefix="ndtest-"))
 
-from newsdigest import (dedup, feedback, llm, pipeline,  # noqa: E402
-                        storage, subscribers, threads, translate)
+from newsdigest import (config, dedup, feedback, llm, pipeline,  # noqa: E402
+                        storage, subscribers, telegram, threads, translate)
 from newsdigest.config import CFG, now_iso  # noqa: E402
 from newsdigest.llm import LLMError  # noqa: E402
 from newsdigest.profiles import PROFILES  # noqa: E402
@@ -556,6 +556,104 @@ class TestOneEventTwoNotes(PipelineCase):
         self.fill(2, titles=[self.FIRST, self.SECOND])
         stats = pipeline.build_and_send(chat_id=CHAT)
         self.assertEqual(stats["selected"], 2)
+
+
+class TestGone(unittest.TestCase):
+    """Отказ Telegram навсегда отличается от «Telegram сейчас лежит»."""
+
+    def test_reasons_of_a_chat_that_will_not_answer(self):
+        for answer, reason in (
+                ("403: Forbidden: bot was blocked by the user", "заблокировал"),
+                ("403: Forbidden: bot was kicked from the group chat", "удалили"),
+                ("403: Forbidden: user is deactivated", "аккаунт удалён"),
+                ("400: Bad Request: chat not found", "не найден"),
+                ("400: Bad Request: not enough rights to send text messages "
+                 "to the chat", "нет прав")):
+            exc = RuntimeError("%s: %s" % (telegram.REJECTED, answer))
+            self.assertIn(reason, telegram.gone(exc), answer)
+
+    def test_outage_and_bad_markup_are_not_gone(self):
+        for text in ("Telegram недоступен: 502: Bad Gateway",
+                     "%s: 400: Bad Request: can't parse entities"
+                     % telegram.REJECTED,
+                     "TELEGRAM_BOT_TOKEN не задан"):
+            self.assertEqual(telegram.gone(RuntimeError(text)), "", text)
+
+
+class TestEmptyNote(unittest.TestCase):
+    def test_many_empty_sections_are_counted_in_words(self):
+        for count, words in ((5, "5 разделов"), (21, "21 раздел"),
+                             (22, "22 раздела")):
+            self.assertEqual(
+                pipeline.empty_note({"empty": ["x"] * count, "sections": 3}),
+                "без новостей: " + words)
+
+
+class TestUnreachableChat(PipelineCase):
+    """Чат, который больше не примет выпуск, ставится на паузу.
+
+    Раньше упавшая отправка уходила в лог, день не закрывался, и через минуту
+    тот же выпуск собирался заново — со сбором лент и платным ранжированием,
+    и так до конца слота.
+    """
+
+    OWNER = "1"
+    BLOCKED = "403: Forbidden: bot was blocked by the user"
+
+    def setUp(self):
+        super().setUp()
+        self.told = []
+        self.addCleanup(setattr, config, "TG_CHAT", config.TG_CHAT)
+        self.addCleanup(setattr, telegram, "tg_send", telegram.tg_send)
+        config.TG_CHAT = self.OWNER
+        telegram.tg_send = lambda chat, text, keyboard=None, silent=None: \
+            self.told.append((str(chat), text))
+        self.fill(6)
+
+    def refuse(self, answer):
+        def send(chat, text, keyboard=None, silent=None):
+            raise RuntimeError("%s: %s" % (telegram.REJECTED, answer))
+        pipeline.tg_send = send
+
+    def paused(self, chat_id):
+        conn = storage.db()
+        try:
+            return subscribers.get(conn, chat_id)["paused"]
+        finally:
+            conn.close()
+
+    def test_blocked_member_is_paused_and_the_owner_is_told(self):
+        self.refuse(self.BLOCKED)
+        stats = pipeline.build_and_send(sub=self.subscriber("555", title="друг"))
+        self.assertEqual(stats["sent"], 0)
+        self.assertEqual(self.paused("555"), 1)
+        self.assertEqual([chat for chat, _text in self.told], [self.OWNER])
+        self.assertIn("заблокировал бота", self.told[0][1])
+        conn = storage.db()
+        try:              # история не пишется: читатель ничего не получил
+            self.assertIsNone(conn.execute(
+                "SELECT 1 FROM sent WHERE chat_id='555'").fetchone())
+        finally:
+            conn.close()
+
+    def test_owner_is_not_paused(self):
+        conn = storage.db()
+        try:
+            owner = subscribers.ensure_owner(conn)
+        finally:
+            conn.close()
+        self.refuse(self.BLOCKED)
+        self.assertEqual(pipeline.build_and_send(sub=owner)["sent"], 0)
+        self.assertEqual(self.paused(self.OWNER), 0)
+        self.assertEqual(self.told, [])
+
+    def test_outage_is_not_mistaken_for_a_block(self):
+        def send(chat, text, keyboard=None, silent=None):
+            raise RuntimeError("Telegram недоступен: 502: Bad Gateway")
+        pipeline.tg_send = send
+        with self.assertRaises(RuntimeError):
+            pipeline.build_and_send(sub=self.subscriber("556"))
+        self.assertEqual(self.paused("556"), 0)
 
 
 if __name__ == "__main__":

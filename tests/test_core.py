@@ -233,6 +233,18 @@ class TestSelect(unittest.TestCase):
         ranking = [{"id": i, "score": 4.2, "category": "media"} for i in range(3)]
         self.assertTrue(rank.select(ranking, shortlist))
 
+    def test_strict_selection_keeps_the_threshold(self):
+        """Без relax порог не опускается: раздел планового выпуска молчит."""
+        shortlist = [[item("https://a.com/%d" % i, "T%d" % i, "s%d" % i)]
+                     for i in range(3)]
+        ranking = [{"id": 0, "score": 8.0, "category": "media"},
+                   {"id": 1, "score": 4.2, "category": "media"},
+                   {"id": 2, "score": 4.1, "category": "media"}]
+        picked = rank.select(ranking, shortlist, limit=2, min_items=2,
+                             relax=False)
+        self.assertEqual([score for _g, score, _c in picked], [8.0])
+        self.assertEqual(rank.select(ranking[1:], shortlist, relax=False), [])
+
     def test_garbage_ranking_ignored(self):
         shortlist = [[item("https://a.com/1", "T", "s")]]
         ranking = [{"id": "нет", "score": None}, {"id": 99, "score": 9.0},

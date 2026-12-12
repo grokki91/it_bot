@@ -160,6 +160,12 @@ def is_allowed(chat_id) -> bool:
     return str(chat_id) in allowed_chats()
 
 
+#: приглашение выбрать разделы — в приветствии нового подписчика: иначе ему
+#: приходят все разделы по умолчанию, а где их выключить, он не знает
+CHOOSE = "Разделы по умолчанию — все; лишние можно выключить кнопкой ниже."
+PICK = "🗂 Выбрать разделы"
+
+
 def greet_stranger(chat_id, title, kind) -> None:
     """Что делать с новым чатом — решает настройка signup.
 
@@ -175,7 +181,9 @@ def greet_stranger(chat_id, title, kind) -> None:
         finally:
             conn.close()
         tg_send(chat_id, "👋 Подписал вас на дайджест. Выпуски будут приходить "
-                         "сами: %s." % esc(subscribers.schedule_human()))
+                         "сами: %s.\n%s" % (esc(subscribers.schedule_human()),
+                                            CHOOSE),
+                keyboard=[[prefsview.picker(caption=PICK)]])
         log.info("Новый подписчик %s (%s) — открытая подписка", chat_id, title)
         return
 
@@ -748,21 +756,30 @@ def schedule_note(sub=None) -> str:
     lines.append("⭐ Первыми идут: %s"
                  % esc(sections.describe(top) if top
                        else "ничего не отмечено — кнопка ниже"))
+    lines.append("🗂 Разделов в выпуске: %d из %d"
+                 % (len(sections.plan(sub)), len(sections.known())))
     return "\n".join(lines)
 
 
-def answer_schedule(chat_id) -> None:
-    """Ответ на команду: расписание — и больше ничего.
+#: первая строка ответа чату, который снова на связи (`subscribers.revive`)
+WELCOME_BACK = "▶️ <b>С возвращением — рассылка возобновлена.</b>"
+
+
+def answer_schedule(chat_id, back=False) -> None:
+    """Ответ на сообщение: расписание — и больше ничего.
 
     Молча проглатывать всё нельзя: человек решит, что бот умер. Отвечать на
     каждое сообщение подряд — тоже, поэтому одному чату не чаще раза в
     полминуты. Совсем без ответа — ND_CHAT_REPLY=off.
+
+    back — чат только что вернулся из паузы (`subscribers.revive`): об этом
+    говорим первой строкой и антиспам не спрашиваем.
     """
     if str(CFG["chat_reply"]).lower() == "off":
         return
     now = time.monotonic()
     last = _ANSWERED.get(chat_id)
-    if last is not None and now - last < ANSWER_EVERY:
+    if not back and last is not None and now - last < ANSWER_EVERY:
         return
     _ANSWERED[chat_id] = now
     conn = db()
@@ -770,24 +787,54 @@ def answer_schedule(chat_id) -> None:
         sub = subscribers.get(conn, chat_id)
     finally:
         conn.close()
-    # единственная кнопка в ответе: экран «Мои темы» должен открываться и
-    # тогда, когда свежего выпуска под рукой нет
-    tg_send(chat_id, schedule_note(sub), keyboard=[prefsview.entry()],
+    text = schedule_note(sub)
+    if back:
+        text = WELCOME_BACK + "\n" + text
+    # кнопки «Мои темы» и «Разделы»: настраивать выпуск надо и тогда, когда
+    # свежего выпуска под рукой нет
+    tg_send(chat_id, text,
+            keyboard=[prefsview.entry() + [prefsview.picker(caption="🗂 Разделы")]],
             silent=True)
+
+
+def added_me(msg) -> bool:
+    """Это служебное «в группу добавили участников», и среди них — сам бот.
+
+    Свой id бот знает из токена: тот начинается с него («123456:ABC…»).
+    """
+    me = str(config.TG_TOKEN or "").split(":", 1)[0]
+    return bool(me) and any(str((member or {}).get("id")) == me
+                            for member in msg.get("new_chat_members") or ())
 
 
 def handle_message(msg) -> None:
     """Входящее сообщение. Команд бот не выполняет — только знакомится с
-    новым чатом, а своему отвечает расписанием и на этом всё."""
+    новым чатом, а своему отвечает расписанием и на этом всё.
+
+    В личке расписанием отвечаем на любой текст: на «привет» без ответа
+    человек решит, что бот умер. В группе — только на команды: там пишут
+    друг другу, а не боту.
+
+    Чат, поставленный на паузу из-за того, что перестал принимать сообщения
+    (`subscribers.lost`), возвращается, когда снова обращается к боту: личка —
+    любым сообщением (после разблокировки Telegram сам присылает /start),
+    группа — командой боту или тем, что бота добавили обратно. Чужой вход в
+    группу и переписка участников — не сигнал: бот без прав писать остаётся в
+    группе и видит их, и пауза снималась бы зря, а владельцу в каждый выпуск
+    снова приходило бы «⏸».
+    """
     chat = msg.get("chat") or {}
     chat_id = str(chat.get("id") or "")
     text = (msg.get("text") or msg.get("caption") or "").strip()
-    if not chat_id or not text:
+    joined = bool(msg.get("new_chat_members"))
+    if not chat_id or not (text or joined):
         return
     user = ((msg.get("from") or {}).get("username")
             or (msg.get("from") or {}).get("first_name") or "")
 
     if not is_allowed(chat_id):
+        if not text:
+            return
         log.info("Чат %s (%s) вне подписки: %r", chat_id, user, text[:60])
         try:
             greet_stranger(chat_id, chat.get("title") or chat.get("username")
@@ -798,9 +845,19 @@ def handle_message(msg) -> None:
         return
 
     name, _args = parse_command(text)
-    if name:
-        log.debug("Команда /%s из чата %s — в Telegram они выключены", name, chat_id)
-        answer_schedule(chat_id)
+    private = str(chat.get("type") or "private") == "private"
+    back = False
+    if private or name or added_me(msg):
+        conn = db()
+        try:
+            back = subscribers.revive(conn, chat_id)
+        finally:
+            conn.close()
+    if back or name or (text and private):
+        if name:
+            log.debug("Команда /%s из чата %s — в Telegram они выключены",
+                      name, chat_id)
+        answer_schedule(chat_id, back)
 
 
 def handle_signup_callback(cb, chat_id, data) -> None:
@@ -815,8 +872,9 @@ def handle_signup_callback(cb, chat_id, data) -> None:
             subscribers.add(conn, applicant, role="member")
             tg_answer_callback(cb.get("id"), "Пустил")
             tg_send(applicant, "✅ Владелец одобрил подписку. Выпуски будут "
-                               "приходить сами: %s."
-                    % esc(subscribers.schedule_human()))
+                               "приходить сами: %s.\n%s"
+                    % (esc(subscribers.schedule_human()), CHOOSE),
+                    keyboard=[[prefsview.picker(caption=PICK)]])
             note = "✅ <code>%s</code> подписан." % esc(applicant)
         else:
             subscribers.remove(conn, applicant)
@@ -904,29 +962,63 @@ def handle_nav_callback(cb, chat_id, message, data) -> None:
     tg_answer_callback(cb.get("id"), issueview.hint(name, keyboard))
 
 
-def handle_prefs_callback(cb, chat_id, message, data) -> None:
-    """Экран «Мои темы»: отметить раздел, снять отметку, сбросить топ.
+def set_top(conn, chat_id, topics) -> None:
+    """Свой топ разделов. Пустой — `sections.NO_TOP`, а не «как у всех»:
+    иначе снятая последней ⭐ вернулась бы из общего ND_FAVORITES."""
+    if topics:
+        settings.apply_for(conn, chat_id, False, "top", prefsview.store(topics))
+    else:
+        subscribers.set_field(conn, chat_id, "favorites", sections.NO_TOP)
 
-    Пишем через `settings.apply_for` — тем же путём, что и /set: владелец
-    правит порядок для всех, подписчик только свой, и проверки не приходится
-    повторять здесь второй раз.
+
+def switch_section(conn, chat_id, sub, topic) -> str:
+    """✅/▫️ на экране «Что присылать». Возвращает текст всплывашки.
+
+    Список хранится явным — тем, что читатель сейчас получает: выключенный
+    раздел уходит из него и из ⭐ (иначе `sections.order` вернул бы его в
+    выпуск), включённый встаёт на своё место в общем порядке.
+    """
+    mine = sections.receiving(sub)
+    if topic not in mine:
+        settings.apply_for(conn, chat_id, False, "sections",
+                           sections.store(sections.placed(mine, topic)))
+        return "✅ %s — будет приходить" % label(topic)
+    if len(mine) == 1:
+        return "Хотя бы один раздел должен остаться"
+    settings.apply_for(conn, chat_id, False, "sections",
+                       sections.store([t for t in mine if t != topic]))
+    top = sections.favorites(sub)
+    if topic in top:
+        set_top(conn, chat_id, [t for t in top if t != topic])
+    return "▫️ %s — больше не приходит" % label(topic)
+
+
+def handle_prefs_callback(cb, chat_id, message, data) -> None:
+    """Экраны «Мои темы»: порядок (⭐) и что присылать (✅/▫️).
+
+    Правка всегда личная — и у владельца: выключенный у себя раздел не должен
+    пропадать у подписчиков. Общие умолчания — ND_SECTIONS и ND_FAVORITES в
+    env. Пишем через `settings.apply_for` — тем же путём, что и /set, с теми
+    же проверками.
     """
     action, topic, ident = prefsview.parse(data)
     conn = db()
     try:
         sub = subscribers.get(conn, chat_id)
-        toast = ""
+        toast, name = "", prefsview.OPEN
         if action == prefsview.FAV and topic:
             chosen, toast = prefsview.toggle(sections.favorites(sub), topic)
             if chosen != sections.favorites(sub):
-                settings.apply_for(conn, chat_id, is_owner(chat_id), "top",
-                                   prefsview.store(chosen))
-                sub = subscribers.get(conn, chat_id)
+                set_top(conn, chat_id, chosen)
         elif action == prefsview.CLEAR and sections.favorites(sub):
-            settings.apply_for(conn, chat_id, is_owner(chat_id), "top", "сброс")
-            sub = subscribers.get(conn, chat_id)
+            set_top(conn, chat_id, [])
             toast = "Топ сброшен — обычный порядок"
-        text, keyboard = prefsview.screen(sub, ident)
+        elif action in (prefsview.LIST, prefsview.INC):
+            name = prefsview.LIST
+            if action == prefsview.INC and topic:
+                toast = switch_section(conn, chat_id, sub, topic)
+        sub = subscribers.get(conn, chat_id)
+        text, keyboard = prefsview.screen(sub, ident, name)
     except settings.Invalid as exc:
         tg_answer_callback(cb.get("id"), str(exc))
         return

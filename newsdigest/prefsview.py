@@ -1,34 +1,47 @@
 # -*- coding: utf-8 -*-
-"""Экран «Мои темы»: читатель сам выбирает, что идёт в выпуске первым.
+"""Экраны «Мои темы»: читатель сам выбирает, что ему присылать и что первым.
 
 Команд в Telegram нет и заводить их не хочется: бот там только рассылает.
-Но порядок разделов — это единственная настройка, которую читатель хочет
-трогать регулярно («спорт мне важнее политики»), и гонять его за этим на VPS
-неправильно. Поэтому топ настраивается так же, как читается выпуск, —
-кнопками: строка на раздел, нажал — отметил, нажал ещё раз — снял.
+Но две настройки читатель хочет трогать сам: какие разделы ему вообще
+приходят («спорт мне не нужен») и какие идут первыми («наука важнее
+политики»). Гонять его за этим на VPS неправильно, поэтому обе живут там же,
+где читается выпуск, — на кнопках.
+
+    ⭐ Мои темы      строка на раздел: нажал — раздел пошёл первым, ещё раз — снял
+    🗂 Что присылать  сетка разделов: ✅ приходит, ▫️ нет; нажатие переключает
+
+Правка всегда личная, и у владельца тоже: экран называется «Мои темы», и
+выключенный у себя раздел не должен пропадать у подписчиков. Общие умолчания
+— `ND_SECTIONS` и `ND_FAVORITES` в env.
 
 Экран описывается маршрутом в callback_data: `pref:<действие>:<раздел>:<выпуск>`.
 
-    open           показать экран
+    open           экран ⭐
     fav:<раздел>   отметить раздел или снять отметку
     clear          сбросить топ, вернуть обычный порядок
+    list           экран «Что присылать»
+    inc:<раздел>   включить раздел или выключить
 
 Номер выпуска едет с собой только ради кнопки «← К выпуску»: экран открывают
 из оглавления, и вернуться в него надо в то же самое сообщение. Ноль значит
 «пришли не из выпуска» — тогда кнопки возврата просто нет.
 
-Сам список хранится строкой в `subscribers.favorites`, разбирается и
-применяется в `sections.order()`; здесь только показ и переключение.
+Списки хранятся строками в `subscribers.favorites` и `subscribers.sections`,
+разбираются и применяются в `sections.plan()`; здесь только показ и
+переключение, а запись — в `bot.handle_prefs_callback`.
 """
 from __future__ import annotations
 
 from . import sections
-from .profiles import PROFILES, label
+from .profiles import PROFILES, emoji, label, short
 from .render import esc, plural
 from .telegram import TG_LIMIT
 
 PREF = "pref"
 OPEN, FAV, CLEAR = "open", "fav", "clear"
+LIST, INC = "list", "inc"
+#: кнопок разделов в ряду на экране «Что присылать»: сеткой, как в выпуске
+LIST_ROW = 2
 
 #: Telegram даёт на callback_data 64 байта — раздел с длинным именем из
 #: profiles.json в маршрут не влезет, и кнопку для него мы просто не рисуем
@@ -96,8 +109,19 @@ def mark(topic, chosen, mine) -> str:
     return "✅" if topic in mine else "▫️"
 
 
+def back(ident, other) -> list:
+    """Нижний ряд: «← К выпуску» (если пришли из него) и соседний экран."""
+    row = []
+    if ident:
+        from .issueview import HOME
+        from .issueview import route as issue_route
+        row.append({"text": "← К выпуску", "callback_data": issue_route(ident,
+                                                                         HOME)})
+    return row + [other]
+
+
 def keyboard(sub, ident=0) -> list:
-    """Строка на каждый раздел плюс «сбросить» и возврат в выпуск."""
+    """Строка на каждый раздел плюс «сбросить», «что присылать» и возврат."""
     chosen = sections.favorites(sub)
     mine = set(sections.plan(sub))
     rows = []
@@ -112,22 +136,63 @@ def keyboard(sub, ident=0) -> list:
                               % (len(chosen), plural(len(chosen), "тема", "темы",
                                                      "тем")),
                       "callback_data": route(CLEAR, "", ident)}])
-    if ident:
-        from .issueview import HOME
-        from .issueview import route as issue_route
-        rows.append([{"text": "← К выпуску", "callback_data": issue_route(ident,
-                                                                         HOME)}])
+    rows.append(back(ident, picker(ident)))
     return rows
 
 
-def screen(sub, ident=0) -> tuple:
-    """Текст экрана и кнопки под ним."""
+# ------------------------------------------------------- что присылать
+def volume(sub) -> int:
+    """Сколько новостей, самое большее, придёт в выпуске с этими разделами."""
+    from .pipeline import count_for, per_section_count   # pipeline знает про нас
+    mine = sections.plan(sub)
+    each = per_section_count(mine, sub)
+    return sum(count_for(topic, each, len(mine) > 1) for topic in mine)
+
+
+def list_text(sub) -> str:
+    """Шапка экрана «Что присылать»: как пользоваться и что выходит сейчас."""
+    mine = sections.plan(sub)
+    count = volume(sub)
+    return "\n".join([
+        "🗂 <b>ЧТО ПРИСЫЛАТЬ</b>", "",
+        "Нажмите на раздел, чтобы включить ✅ или выключить ▫️.",
+        "<i>Сейчас: %d из %d · в выпуске до %d %s.</i>"
+        % (len(mine), len(sections.known()), count,
+           plural(count, "новости", "новостей", "новостей"))])[:TG_LIMIT]
+
+
+def list_keyboard(sub, ident=0) -> list:
+    """Сетка разделов ✅/▫️ и нижний ряд: возврат в выпуск и экран ⭐."""
+    mine = set(sections.plan(sub))
+    buttons = []
+    for topic in sections.known():
+        data = route(INC, topic, ident)
+        if not fits(data):
+            continue
+        buttons.append({"text": "%s %s %s" % ("✅" if topic in mine else "▫️",
+                                              emoji(topic), short(topic)),
+                        "callback_data": data})
+    rows = [buttons[at:at + LIST_ROW] for at in range(0, len(buttons), LIST_ROW)]
+    rows.append(back(ident, {"text": "⭐ Порядок",
+                             "callback_data": route(OPEN, "", ident)}))
+    return rows
+
+
+def screen(sub, ident=0, name=OPEN) -> tuple:
+    """Текст экрана и кнопки под ним: ⭐ или «Что присылать» (`LIST`)."""
+    if name == LIST:
+        return list_text(sub), list_keyboard(sub, ident)
     return text(sub), keyboard(sub, ident)
 
 
 def entry(ident=0) -> list:
     """Строка-кнопка «Мои темы» — её подставляют под выпуск и под расписание."""
     return [{"text": "⭐ Мои темы", "callback_data": route(OPEN, "", ident)}]
+
+
+def picker(ident=0, caption="🗂 Что присылать") -> dict:
+    """Кнопка экрана «Что присылать»."""
+    return {"text": caption, "callback_data": route(LIST, "", ident)}
 
 
 def store(topics) -> str:

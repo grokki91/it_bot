@@ -56,17 +56,21 @@ def digest_job(subs):
         log.info("Время выпуска для %s",
                  ", ".join(str(sub["chat_id"]) for sub in fresh))
         for sub, stats in zip(fresh, build_group(fresh)):
-            if stats is None or stats.get("sent"):
+            if stats is not None and stats.get("sent"):
                 continue
-            # день не закрываем: новости могут появиться позже. Но и повторять
-            # каждую минуту нельзя — ранжирование стоит денег
+            # день не закрываем: новости могут появиться позже, а сбой — пройти.
+            # Но и повторять каждую минуту нельзя: каждый заход — это сбор лент
+            # и платное ранжирование. Выпуск, упавший с ошибкой (None), ждёт
+            # так же, как пустой: раньше он уходил на новый круг через минуту
+            # и крутил конвейер до конца слота
             conn = db()
             try:
                 subscribers.note_empty(conn, sub["chat_id"])
             finally:
                 conn.close()
-            log.info("Для %s выпуска не набралось — вернусь через час",
-                     sub["chat_id"])
+            log.info("Для %s выпуска %s — вернусь через час", sub["chat_id"],
+                     "не собрался (ошибка выше)" if stats is None
+                     else "не набралось")
     return job
 
 

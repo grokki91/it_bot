@@ -31,11 +31,11 @@ from .llm import (LLMError, card_key, card_text, llm_cost, rank_clusters,
                   summarize)
 from .profiles import PROFILES, title, weight
 from .rank import SentIndex, cluster, primary_of, select
-from .render import fit_blocks, issue_info
+from .render import fit_blocks, issue_info, plural
 from .sources import sources_for
 from .storage import (cards_known, db, log_run, meta_set, remember_cards,
                       save_issue, save_leftover)
-from .telegram import plain, tg_send
+from .telegram import gone, plain, tg_send
 
 
 def fresh_rows(conn):
@@ -106,15 +106,20 @@ def rank_shortlist(shortlist, persona):
                  for i, g in enumerate(shortlist)], 0.0)
 
 
-def limits_for(count):
+def limits_for(count, strict=False):
     """Лимиты отбора внутри раздела.
 
     Пара новостей раздела должна прийти из разных источников, иначе в выпуске
     оказываются два материала одного сайта об одном и том же. При большом
     запросе лимит ослабевает — иначе просто нечем набрать десятку.
+
+    strict — не опускать порог важности, чтобы добрать раздел до квоты
+    (`rank.select`, relax): в выпуске из многих разделов тихий раздел лучше
+    пропустить, чем заполнить слабыми новостями.
     """
     return {"limit": count, "min_items": count,
-            "per_source": max(1, count // 2), "per_category": max(2, count)}
+            "per_source": max(1, count // 2), "per_category": max(2, count),
+            "relax": not strict}
 
 
 def count_for(topic, count, scaled=True):
@@ -317,25 +322,42 @@ def prepare(reader):
     return None
 
 
-def finish(reader, dry_run) -> dict:
-    """Отбор по готовым оценкам, карточки и отправка — каждому своё."""
-    conn, chat_id, index = reader.conn, reader.chat_id, reader.index
-    stats, plan, count = reader.stats, reader.plan, reader.count
-    blocks, spare = [], []
-    # вес раздела применяем только к плановому выпуску: единственный раздел
-    # приходит по запросу, и урезать его было бы странно
-    scaled = len(plan) > 1
+def pick(reader, scaled, strict):
+    """Отбор по готовым оценкам: (разделы, запас, разделы без новостей).
+
+    Разделы идут по очереди, и занятое соседом пропускается (`usable`).
+    Ничего не выбрано — индекс читателя не тронут, и отбор можно повторить.
+    """
+    blocks, spare, empty = [], [], []
     for topic, shortlist in reader.shortlists:
         ranking = reader.rankings.get(topic) or []
-        limits = limits_for(count_for(topic, count, scaled))
-        picked = select(usable(ranking, shortlist, index), shortlist, **limits)
+        limits = limits_for(count_for(topic, reader.count, scaled), strict)
+        picked = select(usable(ranking, shortlist, reader.index), shortlist,
+                        **limits)
         for group, _score, _cat in picked:
-            index.remember(group)
+            reader.index.remember(group)
         spare.extend(leftover_rows(ranking, shortlist, picked))
         if picked:
             blocks.append((topic, picked))
         else:
-            stats["empty"].append(topic)
+            empty.append(topic)
+    return blocks, spare, empty
+
+
+def finish(reader, dry_run) -> dict:
+    """Отбор по готовым оценкам, карточки и отправка — каждому своё."""
+    conn, chat_id, index = reader.conn, reader.chat_id, reader.index
+    stats, plan = reader.stats, reader.plan
+    # вес раздела применяем только к плановому выпуску: единственный раздел
+    # приходит по запросу, и урезать его было бы странно. Там же снимается
+    # добивка ниже порога важности: тихий раздел лучше пропустить, чем
+    # заполнить слабыми новостями. Тихим оказался весь выпуск — отбор
+    # повторяется по-старому, по тем же оценкам и без запросов к модели:
+    # иначе выпуск ушёл бы в часовые повторы с новым ранжированием
+    scaled = len(plan) > 1
+    blocks, spare, stats["empty"] = pick(reader, scaled, strict=scaled)
+    if scaled and not blocks:
+        blocks, spare, stats["empty"] = pick(reader, scaled, strict=False)
 
     # хвост кладём как есть, без перевода: /more в Telegram больше нет (бот
     # только рассылает), а платить за перевод до тридцати заголовков в каждом
@@ -362,7 +384,16 @@ def finish(reader, dry_run) -> dict:
               % stats["cost"])
         return reader.done("dry-run")
 
-    stats["sent"] = send_issue(conn, chat_id, cards, info)
+    try:
+        stats["sent"] = send_issue(conn, chat_id, cards, info)
+    except RuntimeError as exc:
+        why = gone(exc)
+        if not why:
+            raise
+        # чат больше не примет сообщений: пауза, а не повтор каждую минуту —
+        # повтор стоил бы нового сбора лент и платного ранжирования
+        subscribers.lost(conn, chat_id, why)
+        return reader.done("gone")
 
     day = local_now().strftime("%Y-%m-%d")
     for topic, block in cards:
@@ -691,8 +722,7 @@ def card_of(written, main) -> dict:
     """
     written = written if isinstance(written, dict) else {}
     return {"headline": written.get("headline") or main["title"],
-            "what": written.get("what") or main["summary"][:300],
-            "why": written.get("why") or ""}
+            "what": written.get("what") or main["summary"][:300]}
 
 
 def localize(conn, blocks) -> float:
@@ -721,7 +751,8 @@ def empty_note(stats) -> str:
     if not empty or not stats.get("sections"):
         return ""
     if len(empty) > 4:
-        return "без новостей: %d раздела(ов)" % len(empty)
+        return "без новостей: %d %s" % (len(empty), plural(
+            len(empty), "раздел", "раздела", "разделов"))
     return "без новостей: " + ", ".join(title(topic) for topic in empty)
 
 
