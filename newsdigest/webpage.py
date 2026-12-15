@@ -760,25 +760,19 @@ header {
 .spend .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .spend .stat {
   border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px;
-  min-width: 0;
+  min-width: 0; width: 100%; background: var(--card); color: var(--ink);
+  font: inherit; text-align: left; cursor: pointer;
 }
+.spend .stat:hover { border-color: var(--accent); }
+.spend .stat.on { border-color: var(--accent); background: var(--tint);
+  box-shadow: inset 0 0 0 1px var(--accent); }
+.spend .stat.on .per { color: var(--accent); font-weight: 600; }
 .spend .stat .per, .spend .stat .calls { color: var(--dim); font-size: 12px; }
 .spend .stat .sum { font-size: 20px; font-weight: 700; line-height: 1.3;
   overflow-wrap: anywhere; }
 .spend .shead { display: flex; align-items: center; gap: 10px; margin: 18px 0 10px; }
 .spend .stitle { flex: 1; font-size: 14px; font-weight: 600; }
-.spend .seg { display: flex; gap: 2px; background: var(--soft); border-radius: 9px;
-  padding: 2px; }
-.spend .seg button {
-  border: 0; background: none; color: var(--dim); font-size: 12px;
-  padding: 4px 10px; border-radius: 7px;
-}
-.spend .seg button.on { background: var(--card); color: var(--ink);
-  font-weight: 600; box-shadow: var(--shadow); }
-.spend select.per {
-  border: 1px solid var(--line); background: var(--card); color: var(--ink);
-  border-radius: 8px; font-size: 12px; padding: 3px 6px;
-}
+.spend .shint { color: var(--dim); font-size: 12px; }
 .spend .chart { padding-left: 46px; }
 .spend .plot { position: relative; height: 150px; }
 .spend .plot svg { position: absolute; inset: 0; width: 100%; height: 100%;
@@ -1137,8 +1131,8 @@ var S = {
   state: null, alerts: [], tools: null, menu: [], side: null,
   feedsShown: false,    /* раскрыт ли блок «Источники» в «Настройках» */
   feedsOpen: {},        /* какие разделы источников раскрыты в нём */
-  /* «Расходы на AI»: окно графика (суток), окно моделей, раскрыты ли «Другие» */
-  spendDays: 7, spendPer: 'month', spendOthers: false,
+  /* «Расходы на AI»: окно (одно на график и модели), раскрыты ли «Другие» */
+  spendPer: 'week', spendOthers: false,
   filters: [], pick: []
 };
 
@@ -2562,10 +2556,14 @@ function drawReader(man) {
    Моделей на виду две — самые активные по запросам в выбранном окне; прочие
    свёрнуты в строку «Другие модели» и раскрываются нажатием на неё. Имена
    моделей приходят из настроек бота и только владельцу — в коде страницы
-   их нет. Выбор окон живёт в S: «Настройки» перерисовываются с каждым
-   ответом сервера, и переключатель под пальцем сбрасываться не должен. */
+   их нет. Окно одно на весь блок: плитки «Сегодня / 7 / 30 дней» — это и
+   есть переключатель, по нему строятся и график, и модели («Сегодня» на
+   графике — последние 7 суток: почасовых данных нет). Выбор живёт в S:
+   «Настройки» перерисовываются с каждым ответом сервера, и переключатель
+   под пальцем сбрасываться не должен. */
 var SPEND_TOP = 2;
 var SPEND_PER = { day: 'Сегодня', week: '7 дней', month: '30 дней' };
+var SPEND_DAYS = { day: 7, week: 7, month: 30 };
 
 function kTok(n) { return (n >= 1000 ? Math.round(n / 1000) + 'k' : n) + ' ток.'; }
 
@@ -2587,17 +2585,6 @@ function niceTop(max) {
     if (steps[i] * mag >= max - 1e-12) { return steps[i] * mag; }
   }
   return 10 * mag;
-}
-
-function segButtons(items, current, pick) {
-  var row = el('div', 'seg');
-  items.forEach(function (it) {
-    var b = el('button', it.id === current ? 'on' : null, it.name);
-    b.type = 'button';
-    b.onclick = function () { pick(it.id); };
-    row.appendChild(b);
-  });
-  return row;
 }
 
 function drawSpendChart(daily, days) {
@@ -2677,9 +2664,13 @@ function drawSpend(llm) {
   var box = el('div', 'box spend');
   box.appendChild(el('h3', null, 'Расходы на AI'));
 
+  var per = SPEND_DAYS[S.spendPer] ? S.spendPer : 'week';
   var stats = el('div', 'stats');
   llm.periods.forEach(function (p) {
-    var card = el('div', 'stat');
+    var card = el('button', 'stat' + (p.id === per ? ' on' : ''));
+    card.type = 'button';
+    card.setAttribute('aria-pressed', p.id === per ? 'true' : 'false');
+    card.onclick = function () { S.spendPer = p.id; drawPanel(); };
     card.appendChild(el('div', 'per', SPEND_PER[p.id] || p.label));
     card.appendChild(el('div', 'sum', money(p.cost)));
     card.appendChild(el('div', 'calls', p.calls + ' ' +
@@ -2692,23 +2683,14 @@ function drawSpend(llm) {
 
   var head = el('div', 'shead');
   head.appendChild(el('span', 'stitle', 'Динамика расходов'));
-  head.appendChild(segButtons([{id: 7, name: '7 дней'}, {id: 30, name: '30 дней'}],
-    S.spendDays, function (id) { S.spendDays = id; drawPanel(); }));
+  head.appendChild(el('span', 'shint', 'за ' + SPEND_DAYS[per] + ' дней'));
   box.appendChild(head);
-  box.appendChild(drawSpendChart(llm.daily || [], S.spendDays));
+  box.appendChild(drawSpendChart(llm.daily || [], SPEND_DAYS[per]));
 
-  var per = S.spendPer;
   var mhead = el('div', 'shead');
   mhead.appendChild(el('span', 'stitle', 'Использование моделей'));
-  var choose = el('select', 'per');
-  ['day', 'week', 'month'].forEach(function (id) {
-    var o = el('option', null, SPEND_PER[id]);
-    o.value = id;
-    if (id === per) { o.selected = true; }
-    choose.appendChild(o);
-  });
-  choose.onchange = function () { S.spendPer = choose.value; drawPanel(); };
-  mhead.appendChild(choose);
+  mhead.appendChild(el('span', 'shint', per === 'day' ? 'за сегодня' :
+    'за ' + SPEND_DAYS[per] + ' дней'));
   box.appendChild(mhead);
 
   function win(m) { return (m.windows || {})[per] || {calls: 0, tokens: 0, cost: 0}; }
