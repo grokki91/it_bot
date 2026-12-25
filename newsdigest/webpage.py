@@ -29,7 +29,7 @@
 поиском и рассылками — тремя разными делами подряд, — а выбирают тему раз и
 надолго. Положений четыре: светлая, тёмная, новогодняя и «как в системе»;
 последнее — не ещё одна тема, а отсутствие выбора, и назвать его нужно, иначе
-вернуться к нему нечем. Новогодняя — тёмно-зелёная, со снегом за карточками и
+вернуться к нему нечем. Новогодняя — светлая: иней и хвоя, со снегом за карточками и
 гирляндой под шапкой. Включают её только руками, сама по календарю она не
 приходит. Выбор лежит в браузере (`nd.theme`) и переживает закрытие вкладки;
 пока его нет, страница идёт за системной настройкой и слушает её дальше.
@@ -202,31 +202,32 @@ PAGE = """<!doctype html>
   --ring: rgba(91, 141, 255, .26);
   --tone-l: 68%; --tone-s: 62%;
 }
-/* Новогодняя: ночная хвоя и золото. Красный остаётся за срочным, поэтому
-   главный цвет здесь не он. */
+/* Новогодняя — светлая: иней и хвоя. Красный остаётся за срочным, поэтому
+   главный цвет здесь зелёный. */
 :root[data-theme="newyear"] {
-  color-scheme: dark;
-  --bg: #0b1a17; --card: #12261f; --ink: #edf3ee; --dim: #9bb0a5;
-  --line: #21392f; --soft: #1a3128; --accent: #f0c25a; --accent-ink: #1b1503;
-  --tint: #2e3318; --warn: #fbbf24; --star: #fbbf24;
-  --hot: #ff7276; --hot-tint: #2c1a1a; --hot-ring: rgba(255, 114, 118, .24);
-  --shadow: none;
-  --ring: rgba(240, 194, 90, .26);
-  --tone-l: 70%; --tone-s: 58%;
+  color-scheme: light;
+  --bg: #eaf2f6; --card: #ffffff; --ink: #14211c; --dim: #576a6b;
+  --line: #d6e3e8; --soft: #f1f6f8; --accent: #1b7349; --accent-ink: #ffffff;
+  --tint: #e2f2e9; --warn: #b45309; --star: #f5a524;
+  --hot: #d93a40; --hot-tint: #fff1f1; --hot-ring: rgba(217, 58, 64, .16);
+  --shadow: 0 1px 2px rgba(20, 50, 60, .08);
+  --ring: rgba(27, 115, 73, .18);
+  --tone-l: 38%; --tone-s: 66%;
 }
 /* Снег идёт позади карточек (z-index: -1) и текст не закрывает. Слой выше
-   экрана ровно на один узор и сдвигается на него же — стыка не видно. */
+   экрана ровно на один узор и сдвигается на него же — стыка не видно.
+   Снежинки голубые: белые на светлом фоне пропали бы. */
 :root[data-theme="newyear"] body::before {
   content: ""; position: fixed; left: 0; right: 0; top: -240px; bottom: 0;
-  z-index: -1; pointer-events: none; opacity: .55;
+  z-index: -1; pointer-events: none; opacity: .8;
   background-size: 240px 240px;
   background-image:
-    radial-gradient(circle at 30px 40px, #fff 1.6px, transparent 2.4px),
-    radial-gradient(circle at 110px 90px, #fff 1.1px, transparent 1.9px),
-    radial-gradient(circle at 190px 30px, #fff 2px, transparent 2.8px),
-    radial-gradient(circle at 70px 170px, #fff 1.2px, transparent 2px),
-    radial-gradient(circle at 160px 200px, #fff 1.7px, transparent 2.5px),
-    radial-gradient(circle at 220px 130px, #fff 1px, transparent 1.8px);
+    radial-gradient(circle at 30px 40px, #8db4cb 1.6px, transparent 2.4px),
+    radial-gradient(circle at 110px 90px, #8db4cb 1.1px, transparent 1.9px),
+    radial-gradient(circle at 190px 30px, #8db4cb 2px, transparent 2.8px),
+    radial-gradient(circle at 70px 170px, #8db4cb 1.2px, transparent 2px),
+    radial-gradient(circle at 160px 200px, #8db4cb 1.7px, transparent 2.5px),
+    radial-gradient(circle at 220px 130px, #8db4cb 1px, transparent 1.8px);
   animation: snow 16s linear infinite;
 }
 @keyframes snow { to { transform: translateY(240px); } }
@@ -236,10 +237,10 @@ PAGE = """<!doctype html>
   pointer-events: none;
   background-size: 112px 10px;
   background-image:
-    radial-gradient(circle at 14px 4px, #ff6b6f 3px, transparent 4px),
-    radial-gradient(circle at 42px 4px, #f0c25a 3px, transparent 4px),
-    radial-gradient(circle at 70px 4px, #57c98a 3px, transparent 4px),
-    radial-gradient(circle at 98px 4px, #6fa8ff 3px, transparent 4px);
+    radial-gradient(circle at 14px 4px, #e5484d 3px, transparent 4px),
+    radial-gradient(circle at 42px 4px, #f0a81c 3px, transparent 4px),
+    radial-gradient(circle at 70px 4px, #2a9d62 3px, transparent 4px),
+    radial-gradient(circle at 98px 4px, #3f7fe8 3px, transparent 4px);
   animation: twinkle 2.8s ease-in-out infinite;
 }
 @keyframes twinkle { 50% { opacity: .5; } }

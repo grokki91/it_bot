@@ -559,6 +559,8 @@ class TestPageLook(WebCase):
         self.assertIn("pick !== 'newyear'", head)
         self.assertIn("name === 'newyear'", page)
         self.assertIn(':root[data-theme="newyear"] {', page)
+        palette = page.split(':root[data-theme="newyear"] {', 1)[1]
+        self.assertIn("color-scheme: light;", palette.split("}", 1)[0])
         still = page.split("prefers-reduced-motion: reduce", 1)[1]
         self.assertIn("body::before", still.split("</style>", 1)[0])
 
