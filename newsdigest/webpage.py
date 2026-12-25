@@ -27,9 +27,11 @@
 
 Тему выбирают в «Настройках», а не в шапке: в шапке кнопка стояла между
 поиском и рассылками — тремя разными делами подряд, — а выбирают тему раз и
-надолго. Положений три: светлая, тёмная и «как в системе»; последнее — не
-третья тема, а отсутствие выбора, и назвать его нужно, иначе вернуться к нему
-нечем. Выбор лежит в браузере (`nd.theme`) и переживает закрытие вкладки;
+надолго. Положений четыре: светлая, тёмная, новогодняя и «как в системе»;
+последнее — не ещё одна тема, а отсутствие выбора, и назвать его нужно, иначе
+вернуться к нему нечем. Новогодняя — тёмно-зелёная, со снегом за карточками и
+гирляндой под шапкой. Включают её только руками, сама по календарю она не
+приходит. Выбор лежит в браузере (`nd.theme`) и переживает закрытие вкладки;
 пока его нет, страница идёт за системной настройкой и слушает её дальше.
 Ставит тему крошечный скрипт в самой голове страницы — иначе тёмная страница
 успевала бы мигнуть белым. Ради одной этой настройки экран «Настроек» открыт
@@ -167,7 +169,7 @@ PAGE = """<!doctype html>
 (function () {
   var pick = '';
   try { pick = localStorage.getItem('nd.theme') || ''; } catch (err) { pick = ''; }
-  if (pick !== 'light' && pick !== 'dark') {
+  if (pick !== 'light' && pick !== 'dark' && pick !== 'newyear') {
     pick = window.matchMedia
         && window.matchMedia('(prefers-color-scheme: dark)').matches
          ? 'dark' : 'light';
@@ -200,6 +202,47 @@ PAGE = """<!doctype html>
   --ring: rgba(91, 141, 255, .26);
   --tone-l: 68%; --tone-s: 62%;
 }
+/* Новогодняя: ночная хвоя и золото. Красный остаётся за срочным, поэтому
+   главный цвет здесь не он. */
+:root[data-theme="newyear"] {
+  color-scheme: dark;
+  --bg: #0b1a17; --card: #12261f; --ink: #edf3ee; --dim: #9bb0a5;
+  --line: #21392f; --soft: #1a3128; --accent: #f0c25a; --accent-ink: #1b1503;
+  --tint: #2e3318; --warn: #fbbf24; --star: #fbbf24;
+  --hot: #ff7276; --hot-tint: #2c1a1a; --hot-ring: rgba(255, 114, 118, .24);
+  --shadow: none;
+  --ring: rgba(240, 194, 90, .26);
+  --tone-l: 70%; --tone-s: 58%;
+}
+/* Снег идёт позади карточек (z-index: -1) и текст не закрывает. Слой выше
+   экрана ровно на один узор и сдвигается на него же — стыка не видно. */
+:root[data-theme="newyear"] body::before {
+  content: ""; position: fixed; left: 0; right: 0; top: -240px; bottom: 0;
+  z-index: -1; pointer-events: none; opacity: .55;
+  background-size: 240px 240px;
+  background-image:
+    radial-gradient(circle at 30px 40px, #fff 1.6px, transparent 2.4px),
+    radial-gradient(circle at 110px 90px, #fff 1.1px, transparent 1.9px),
+    radial-gradient(circle at 190px 30px, #fff 2px, transparent 2.8px),
+    radial-gradient(circle at 70px 170px, #fff 1.2px, transparent 2px),
+    radial-gradient(circle at 160px 200px, #fff 1.7px, transparent 2.5px),
+    radial-gradient(circle at 220px 130px, #fff 1px, transparent 1.8px);
+  animation: snow 16s linear infinite;
+}
+@keyframes snow { to { transform: translateY(240px); } }
+/* Гирлянда висит под шапкой и нажатий не перехватывает. */
+:root[data-theme="newyear"] header::after {
+  content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 10px;
+  pointer-events: none;
+  background-size: 112px 10px;
+  background-image:
+    radial-gradient(circle at 14px 4px, #ff6b6f 3px, transparent 4px),
+    radial-gradient(circle at 42px 4px, #f0c25a 3px, transparent 4px),
+    radial-gradient(circle at 70px 4px, #57c98a 3px, transparent 4px),
+    radial-gradient(circle at 98px 4px, #6fa8ff 3px, transparent 4px);
+  animation: twinkle 2.8s ease-in-out infinite;
+}
+@keyframes twinkle { 50% { opacity: .5; } }
 * { box-sizing: border-box; }
 body {
   margin: 0; background: var(--bg); color: var(--ink);
@@ -726,10 +769,14 @@ header {
 #panel { display: flex; flex-direction: column; gap: 12px; }
 /* Тема переехала сюда из шапки: в шапке она стояла рядом с поиском и
    уведомлениями — тремя разными делами подряд, — а выбирают её раз и надолго.
-   Три кнопки в ряд, и нажата та, что сейчас: видно не только куда нажать, но
+   Кнопки в ряд, и нажата та, что сейчас: видно не только куда нажать, но
    и что выбрано. «Как в системе» — это отсутствие выбора, и назвать его тоже
    нужно: иначе вернуться к нему нечем. */
 .looks { display: flex; gap: 8px; }
+/* Вчетвером на телефоне тесно — там кнопки встают по две. */
+@media (max-width: 560px) {
+  .looks { display: grid; grid-template-columns: 1fr 1fr; }
+}
 .looks button {
   flex: 1; display: flex; flex-direction: column; align-items: center;
   gap: 7px;
@@ -1012,6 +1059,8 @@ body.guest .tabs { display: none; }
    должно перебить выезд листа, объявленный в телефонных стилях выше. */
 @media (prefers-reduced-motion: reduce) {
   .pane { animation: none; transition: none; }
+  :root[data-theme="newyear"] body::before,
+  :root[data-theme="newyear"] header::after { animation: none; }
 }
 </style>
 </head>
@@ -1259,6 +1308,10 @@ var MOON_ICON = '<path d="M20.4 13.6A8.6 8.6 0 0 1 10.4 3.6a8.6 8.6 0 1 0 10 10z
 var AUTO_ICON = '<circle cx="12" cy="12" r="8.4"/>'
               + '<path d="M12 3.6a8.4 8.4 0 0 1 0 16.8z" fill="currentColor" '
               + 'stroke="none"/>';
+
+/* Ёлка: новогодняя тема. */
+var TREE_ICON = '<path d="M12 3.2 7.6 9h2L5.8 14h2.4L4.4 18.6h15.2L15.8 14h2.4'
+              + 'L14.4 9h2z"/><path d="M12 18.6v2.6"/>';
 
 /* Стрелка влево: выход из поиска на телефоне. */
 var BACK_ICON = '<path d="M19.4 12H4.6"/><path d="m11 18.4-6.4-6.4L11 5.6"/>';
@@ -2316,7 +2369,7 @@ function clearSearch() {
 }
 
 /* ------------------------------------------------------------------ тема */
-/* Светлая или тёмная — выбор читателя, а не настройка бота: он лежит в
+/* Светлая, тёмная или новогодняя — выбор читателя, а не настройка бота: он лежит в
    браузере и никуда не уходит. Пока выбора нет, идём за системой и слушаем
    её дальше: сменился системный вид — сменился и наш. Сам атрибут ставит
    скрипт в голове страницы, здесь только его правка руками.
@@ -2325,12 +2378,13 @@ function clearSearch() {
    — тремя разными делами подряд, — а тему выбирают раз и надолго. */
 var THEME = 'nd.theme';
 
-/* «Как в системе» — это не третья тема, а отсутствие выбора: записи в
+/* «Как в системе» — это не ещё одна тема, а отсутствие выбора: записи в
    браузере нет, и страница слушает системную настройку. Назвать его всё
    равно нужно, иначе к нему нечем вернуться. */
 var LOOKS = [
   { id: 'light', name: 'Светлая', icon: SUN_ICON },
   { id: 'dark', name: 'Тёмная', icon: MOON_ICON },
+  { id: 'newyear', name: 'Новогодняя', icon: TREE_ICON },
   { id: 'auto', name: 'Как в системе', icon: AUTO_ICON }
 ];
 
@@ -2344,7 +2398,8 @@ function systemDark() {
 }
 
 function setTheme(name) {
-  var pick = name === 'light' || name === 'dark' ? name : 'auto';
+  var pick = name === 'light' || name === 'dark' || name === 'newyear'
+           ? name : 'auto';
   try {
     if (pick === 'auto') { localStorage.removeItem(THEME); }
     else { localStorage.setItem(THEME, pick); }
@@ -2500,7 +2555,7 @@ function drawPanel() {
   drawTheme();
 }
 
-/* Тема оформления: три кнопки в ряд, и нажата та, что выбрана. */
+/* Тема оформления: кнопки в ряд, и нажата та, что выбрана. */
 function drawLook() {
   var box = el('div', 'box');
   box.appendChild(el('h3', null, 'Оформление'));

@@ -540,15 +540,27 @@ class TestPageLook(WebCase):
         self.assertIn('stroke="currentColor"', page)
 
     def test_theme_is_switched_on_the_page(self):
-        """Переключатель темы живёт в «Настройках» и знает три положения:
-        светлая, тёмная и «как в системе». Третье — не тема, а отказ от
+        """Переключатель темы живёт в «Настройках» и знает четыре положения:
+        светлая, тёмная, новогодняя и «как в системе». Последнее — не тема, а отказ от
         выбора: без него к системной настройке не вернуться."""
         _code, page = self.ask("/")
         self.assertIn("Оформление", page)
         self.assertIn("setTheme(look.id)", page)
-        for look in ("'light'", "'dark'", "'auto'"):
+        for look in ("'light'", "'dark'", "'newyear'", "'auto'"):
             self.assertIn("{ id: %s" % look, page)
         self.assertIn("localStorage.removeItem(THEME)", page)
+
+    def test_new_year_theme_survives_a_reload(self):
+        """Новогоднюю тему знают оба места, где тема ставится: скрипт в
+        голове и кнопка. Забудь её первый — после перезагрузки она пропала
+        бы. Движение гаснет у тех, кто просил систему его убрать."""
+        _code, page = self.ask("/")
+        head = page.split("<style>", 1)[0]
+        self.assertIn("pick !== 'newyear'", head)
+        self.assertIn("name === 'newyear'", page)
+        self.assertIn(':root[data-theme="newyear"] {', page)
+        still = page.split("prefers-reduced-motion: reduce", 1)[1]
+        self.assertIn("body::before", still.split("</style>", 1)[0])
 
     def test_theme_is_not_a_button_in_the_header(self):
         """Шапка не резиновая: тему выбирают раз и надолго, а место рядом с
