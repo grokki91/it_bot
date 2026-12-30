@@ -565,6 +565,17 @@ class TestPageLook(WebCase):
         for layer in ("body::before", "body::after"):
             self.assertIn(layer, still.split("</style>", 1)[0])
 
+    def test_cat_wears_a_hat_only_in_the_new_year_theme(self):
+        """Колпак есть в знаке всегда, но виден лишь в новогодней теме, а в
+        значок приложения не попадает: тот один на все темы."""
+        from newsdigest import webpage
+        _code, page = self.ask("/")
+        self.assertEqual(page.count(webpage.LOGO + webpage.HAT), 2)
+        self.assertIn(".logo .hat { display: none; }", page)
+        self.assertIn(':root[data-theme="newyear"] .logo .hat '
+                      '{ display: inline; }', page)
+        self.assertNotIn('class="hat"', self.raw("/icon.svg")[2])
+
     def test_snow_over_the_cards_does_not_catch_taps(self):
         """Ближний слой снега лежит поверх карточек: перехвати он нажатия —
         в новогодней теме не открылась бы ни одна новость."""
