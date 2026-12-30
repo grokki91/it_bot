@@ -29,7 +29,7 @@
 поиском и рассылками — тремя разными делами подряд, — а выбирают тему раз и
 надолго. Положений четыре: светлая, тёмная, новогодняя и «как в системе»;
 последнее — не ещё одна тема, а отсутствие выбора, и назвать его нужно, иначе
-вернуться к нему нечем. Новогодняя — светлая: иней и хвоя, со снегом за карточками и
+вернуться к нему нечем. Новогодняя — светлая: иней и хвоя, со снегом и
 гирляндой под шапкой. Включают её только руками, сама по календарю она не
 приходит. Выбор лежит в браузере (`nd.theme`) и переживает закрытие вкладки;
 пока его нет, страница идёт за системной настройкой и слушает её дальше.
@@ -214,23 +214,28 @@ PAGE = """<!doctype html>
   --ring: rgba(27, 115, 73, .18);
   --tone-l: 38%; --tone-s: 66%;
 }
-/* Снег идёт позади карточек (z-index: -1) и текст не закрывает. Слой выше
-   экрана ровно на один узор и сдвигается на него же — стыка не видно.
-   Снежинки голубые: белые на светлом фоне пропали бы. */
+/* Снег идёт в два слоя. Густой — позади карточек (z-index: -1). Но на
+   телефоне карточки закрывают почти весь фон, поэтому второй, редкий и
+   полупрозрачный, падает поверх них: ниже шапки и окон, нажатий не
+   перехватывает. Каждый слой выше экрана ровно на один узор и сдвигается на
+   него же — стыка не видно. Снежинки голубые: белые на светлом пропали бы. */
+:root[data-theme="newyear"] body::before,
+:root[data-theme="newyear"] body::after {
+  content: ""; position: fixed; left: 0; right: 0; bottom: 0;
+  pointer-events: none;
+}
 :root[data-theme="newyear"] body::before {
-  content: ""; position: fixed; left: 0; right: 0; top: -240px; bottom: 0;
-  z-index: -1; pointer-events: none; opacity: .8;
-  background-size: 240px 240px;
-  background-image:
-    radial-gradient(circle at 30px 40px, #8db4cb 1.6px, transparent 2.4px),
-    radial-gradient(circle at 110px 90px, #8db4cb 1.1px, transparent 1.9px),
-    radial-gradient(circle at 190px 30px, #8db4cb 2px, transparent 2.8px),
-    radial-gradient(circle at 70px 170px, #8db4cb 1.2px, transparent 2px),
-    radial-gradient(circle at 160px 200px, #8db4cb 1.7px, transparent 2.5px),
-    radial-gradient(circle at 220px 130px, #8db4cb 1px, transparent 1.8px);
-  animation: snow 16s linear infinite;
+  top: -240px; z-index: -1;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240' fill='none' stroke='%235b9dc4' stroke-width='1.1' stroke-linecap='round'%3E%3Cdefs%3E%3Cpath id='f' d='M0-6V6M-5.2-3 5.2 3M-5.2 3 5.2-3M-1.6-5.2 0-3.6 1.6-5.2M-1.6 5.2 0 3.6 1.6 5.2'/%3E%3C/defs%3E%3Cuse href='%23f' transform='translate(34 40) rotate(10) scale(1.3)'/%3E%3Cuse href='%23f' transform='translate(128 84) rotate(25) scale(1)'/%3E%3Cuse href='%23f' transform='translate(200 34) rotate(0) scale(1.5)'/%3E%3Cuse href='%23f' transform='translate(76 150) rotate(40) scale(1.6)'/%3E%3Cuse href='%23f' transform='translate(170 196) rotate(15) scale(1.3)'/%3E%3Cuse href='%23f' transform='translate(216 132) rotate(50) scale(1)'/%3E%3Ccircle cx='84' cy='24' r='2.4' fill='%235b9dc4' stroke='none'/%3E%3Ccircle cx='20' cy='104' r='2' fill='%235b9dc4' stroke='none'/%3E%3Ccircle cx='160' cy='130' r='2.6' fill='%235b9dc4' stroke='none'/%3E%3Ccircle cx='110' cy='206' r='2.2' fill='%235b9dc4' stroke='none'/%3E%3Ccircle cx='30' cy='214' r='2.8' fill='%235b9dc4' stroke='none'/%3E%3Ccircle cx='224' cy='84' r='2' fill='%235b9dc4' stroke='none'/%3E%3C/svg%3E");
+  animation: snow 14s linear infinite;
+}
+:root[data-theme="newyear"] body::after {
+  top: -360px; z-index: 10; opacity: .4;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='360' height='360' fill='none' stroke='%235b9dc4' stroke-width='1.1' stroke-linecap='round'%3E%3Cdefs%3E%3Cpath id='f' d='M0-6V6M-5.2-3 5.2 3M-5.2 3 5.2-3M-1.6-5.2 0-3.6 1.6-5.2M-1.6 5.2 0 3.6 1.6 5.2'/%3E%3C/defs%3E%3Cuse href='%23f' transform='translate(60 70) rotate(12) scale(1.9)'/%3E%3Cuse href='%23f' transform='translate(250 150) rotate(35) scale(1.5)'/%3E%3Cuse href='%23f' transform='translate(130 280) rotate(5) scale(2.1)'/%3E%3Cuse href='%23f' transform='translate(318 310) rotate(48) scale(1.6)'/%3E%3Ccircle cx='170' cy='40' r='3' fill='%235b9dc4' stroke='none'/%3E%3Ccircle cx='320' cy='60' r='2.6' fill='%235b9dc4' stroke='none'/%3E%3Ccircle cx='40' cy='200' r='3.2' fill='%235b9dc4' stroke='none'/%3E%3Ccircle cx='210' cy='240' r='2.6' fill='%235b9dc4' stroke='none'/%3E%3C/svg%3E");
+  animation: snow-near 15s linear infinite;
 }
 @keyframes snow { to { transform: translateY(240px); } }
+@keyframes snow-near { to { transform: translateY(360px); } }
 /* Гирлянда висит под шапкой и нажатий не перехватывает. */
 :root[data-theme="newyear"] header::after {
   content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 10px;
@@ -1061,6 +1066,7 @@ body.guest .tabs { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .pane { animation: none; transition: none; }
   :root[data-theme="newyear"] body::before,
+  :root[data-theme="newyear"] body::after,
   :root[data-theme="newyear"] header::after { animation: none; }
 }
 </style>
