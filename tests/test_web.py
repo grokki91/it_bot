@@ -562,7 +562,15 @@ class TestPageLook(WebCase):
         palette = page.split(':root[data-theme="newyear"] {', 1)[1]
         self.assertIn("color-scheme: light;", palette.split("}", 1)[0])
         still = page.split("prefers-reduced-motion: reduce", 1)[1]
-        self.assertIn("body::before", still.split("</style>", 1)[0])
+        for layer in ("body::before", "body::after"):
+            self.assertIn(layer, still.split("</style>", 1)[0])
+
+    def test_snow_over_the_cards_does_not_catch_taps(self):
+        """Ближний слой снега лежит поверх карточек: перехвати он нажатия —
+        в новогодней теме не открылась бы ни одна новость."""
+        _code, page = self.ask("/")
+        both = page.split(':root[data-theme="newyear"] body::after {', 1)[1]
+        self.assertIn("pointer-events: none", both.split("}", 1)[0])
 
     def test_theme_is_not_a_button_in_the_header(self):
         """Шапка не резиновая: тему выбирают раз и надолго, а место рядом с
