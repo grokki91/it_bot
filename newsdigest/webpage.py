@@ -143,6 +143,17 @@ LOGO = ('<path d="M7 12.2c-.6-1-.8-2.1-.7-3.3l.6-5.1 3.3 2.3a6.2 6.2 0 0 1 '
         '<rect x="3.4" y="12.2" width="17.2" height="8.2" rx="1.6"/>'
         '<path d="M12 12.2v8.2M6 15h3.6M6 17.6h2.4M14.4 15h3.6M14.4 17.6h2.4"/>')
 
+#: Ёлочка у кота в новогодней теме: в углу плитки, чуть за её краем, с белой
+#: обводкой — иначе зелёное на зелёном пропало бы. В LOGO её нет: значок
+#: вкладки и телефона один на все темы.
+LOGO_TREE = ('<g class="ny" stroke-width="1" '
+             'transform="translate(-6 -6.5) scale(1.35)">'
+             '<path d="M22 12.5l-3.600 5h1.700l-3 4.5h3.500v3h2.800v-3h3.500l-3-4.500'
+             'h1.700z" fill="#2a9d62" stroke="#fff"/>'
+             '<circle cx="22" cy="12" r="2" fill="#f0a81c" stroke="#fff"/>'
+             '<path d="M21 19.500h.01M23.500 21h.01" stroke="#ffd76a" '
+             'stroke-width="1.6"/></g>')
+
 #: Имя страницы. Бот в Telegram зовётся Hunter_News; здесь то же имя, но без
 #: подчёркивания: на вывеске оно читается как логин, а не как название.
 NAME = "Hunter News"
@@ -323,7 +334,9 @@ header {
   background: var(--accent); color: var(--accent-ink);
   display: flex; align-items: center; justify-content: center;
 }
-.logo svg { width: 26px; height: 26px; }
+.logo svg { width: 26px; height: 26px; overflow: visible; }
+.logo .ny { display: none; }
+:root[data-theme="newyear"] .logo .ny { display: inline; }
 .brand:focus-visible { outline: 2px solid var(--dim); outline-offset: 4px;
                        border-radius: 8px; }
 /* Строка поиска не тянется на всю шапку: ищут раз в сеанс, а место рядом с
@@ -3183,4 +3196,4 @@ PAGE = (PAGE.replace("{{NAME}}", NAME)
         .replace("{{LOGO}}", '<svg viewBox="0 0 24 24" fill="none" '
                  'stroke="currentColor" stroke-width="1.6" '
                  'stroke-linecap="round" stroke-linejoin="round" '
-                 'focusable="false">' + LOGO + '</svg>'))
+                 'focusable="false">' + LOGO + LOGO_TREE + '</svg>'))

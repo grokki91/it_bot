@@ -572,6 +572,14 @@ class TestPageLook(WebCase):
         both = page.split(':root[data-theme="newyear"] body::after {', 1)[1]
         self.assertIn("pointer-events: none", both.split("}", 1)[0])
 
+    def test_the_cat_gets_a_tree_only_in_the_new_year_theme(self):
+        """Ёлочка у кота в шапке видна только в новогодней теме, а значок
+        вкладки и телефона остаётся прежним."""
+        _code, page = self.ask("/")
+        self.assertIn('<g class="ny"', page)
+        self.assertIn(".logo .ny { display: none; }", page)
+        self.assertNotIn('class="ny"', web.ICON)
+
     def test_theme_is_not_a_button_in_the_header(self):
         """Шапка не резиновая: тему выбирают раз и надолго, а место рядом с
         поиском и рассылками нужно постоянно."""
